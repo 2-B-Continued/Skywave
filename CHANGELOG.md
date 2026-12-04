@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-04
+
+### Bug fixes
+
+- **RTL-SDR Blog V4 on Raspberry Pi (arm64): "PLL not locked" and only noise.** Debian's stock librtlsdr, installed
+  alongside rtl_433, was loaded instead of the RTL-SDR Blog driver, because arm64 reads its multiarch library folders
+  before `/usr/local/lib`. The image now lists `/usr/local/lib` first (and sets `LD_LIBRARY_PATH`), and the build
+  stops if `rtl_tcp` or `rtl_433` would still load the stock driver. x86_64 was not affected. Rebuild the image to
+  pick it up; a `docker-compose.override.yml` that sets `LD_LIBRARY_PATH` is no longer needed.
+
 ## 2026-11-25
 
 Everything that changed since the first public version.

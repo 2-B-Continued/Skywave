@@ -25,7 +25,13 @@ RUN set -eux; \
     cmake -S /tmp/blog -B /tmp/blog/build -DCMAKE_INSTALL_PREFIX=/usr/local -DINSTALL_UDEV_RULES=OFF -DDETACH_KERNEL_DRIVER=ON; \
     cmake --build /tmp/blog/build -j"$(nproc)"; \
     cmake --install /tmp/blog/build; \
+    # Debian's librtlsdr (pulled in by rtl-433) must not shadow the Blog build. On arm64 the multiarch folders are read
+    # before /usr/local/lib, so list /usr/local/lib first, and stop the build if rtl_tcp or rtl_433 still pick the stock one.
+    echo /usr/local/lib > /etc/ld.so.conf.d/00-rtlsdr-blog.conf; \
     ldconfig; \
+    for b in "$(command -v rtl_tcp)" "$(command -v rtl_433)"; do \
+        ldd "$b" | grep -q 'librtlsdr.so.0 => /usr/local/lib/' || { echo "$b does not use the RTL-SDR Blog driver"; ldd "$b"; exit 1; }; \
+    done; \
     rm -rf /tmp/blog; \
     if [ "$WITH_RTLAMR" = "1" ]; then \
         apt-get install -y --no-install-recommends golang-go; \
@@ -40,7 +46,7 @@ WORKDIR /app
 COPY *.py /app/
 COPY static /app/static
 
-ENV DATA_DIR=/data PORT=8073
+ENV DATA_DIR=/data PORT=8073 LD_LIBRARY_PATH=/usr/local/lib
 VOLUME /data
 EXPOSE 8073
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD python3 -c "import urllib.request,os;urllib.request.urlopen('http://127.0.0.1:%s/healthz'%os.environ.get('PORT','8073'),timeout=4)" || exit 1
