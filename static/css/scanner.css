@@ -111,6 +111,65 @@
 :root[data-style] .scn-add { display: grid; grid-template-columns: 1.2fr 1.4fr 1fr auto; gap: 10px; align-items: end; margin: 12px 0; }
 :root[data-style] .scn-add label.field + label.field { margin-top: 0; }
 
+/* ---------------------------------------------------------------- importing a CSV file (dialog) */
+:root[data-style] .scn-rail-f { flex: none; padding: 8px 4px 2px; margin-top: 6px; border-top: 1px solid var(--stroke); }
+:root[data-style] .scn-rail-f .btn { width: 100%; justify-content: flex-start; gap: 8px; }
+:root[data-style] .scn-rail-f .btn svg { width: 18px; height: 18px; flex: none; }
+:root[data-style] .scn-edit-foot { margin-top: 12px; }
+:root[data-style] .modal.ri-modal { width: min(620px, calc(100vw - 24px)); max-width: 620px; }
+:root[data-style] .ri-lede { margin: 0 0 16px; max-width: 52ch; }
+:root[data-style] .ri-drop { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px 14px; min-height: 76px; padding: 14px 18px;
+  border: 1.5px dashed color-mix(in srgb, var(--ink) 32%, transparent); border-radius: min(var(--r), 16px); background: var(--sf-2); color: var(--ink); cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease; }
+:root[data-style] .ri-drop svg { grid-row: span 2; width: 30px; height: 30px; color: var(--pri-ink, var(--ink)); padding: 7px; box-sizing: content-box; border-radius: 50%; background: var(--pri); }
+:root[data-style] .ri-drop-t { font-weight: 500; font-size: 15px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-style] .ri-drop-h { font-size: 13px; color: var(--ink-3, var(--ink-2)); }
+:root[data-style] .ri-drop:focus-within { outline: 2px solid var(--focus, var(--teal)); outline-offset: 2px; }
+:root[data-style] .ri-drop.over { border-style: solid; border-color: var(--teal); background: color-mix(in srgb, var(--teal) 10%, var(--sf-2)); }
+@media (hover: hover) and (pointer: fine) { :root[data-style] .ri-drop:hover { border-color: color-mix(in srgb, var(--ink) 55%, transparent); } }
+:root[data-style] #ri-out:not(:empty) { margin-top: 16px; }
+:root[data-style] .ri-err { margin: 0; padding: 10px 12px; border-radius: min(var(--r-ctl), 10px); color: var(--ink); background: color-mix(in srgb, var(--bad, #e5484d) 12%, transparent); box-shadow: inset 3px 0 0 var(--bad, #e5484d); }
+:root[data-style] .ri-warn { margin: 6px 0 0; font-size: 13px; color: var(--ink-2); }
+:root[data-style] .ri-sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+:root[data-style] .ri-n { display: grid; gap: 2px; padding: 10px 12px; border-radius: min(var(--r-ctl), 12px); background: var(--sf-2); min-width: 0; }
+:root[data-style] .ri-n b { font-family: var(--f-num); font-weight: var(--w-num); font-size: 24px; line-height: 1.1; letter-spacing: var(--tr-num); font-variant-numeric: tabular-nums; }
+:root[data-style] .ri-n span { font-size: 12.5px; color: var(--ink-3, var(--ink-2)); }
+:root[data-style] .ri-n.ok b { color: var(--good, var(--ink)); }
+:root[data-style] .ri-n.warn b { color: var(--warn, var(--ink)); }
+:root[data-style] .ri-meta { margin: 10px 0 0; font-size: 13px; color: var(--ink-3, var(--ink-2)); overflow-wrap: anywhere; }
+:root[data-style] .ri-prev { margin-top: 12px; overflow-x: auto; }
+:root[data-style] .ri-prev .scn-tbl th { position: static; background: none; }
+:root[data-style] .ri-prev:focus-visible { outline: 2px solid var(--focus, var(--teal)); outline-offset: 2px; }
+:root[data-style] .ri-prev caption { text-align: left; caption-side: top; padding: 0 10px 6px; font-size: 12.5px; color: var(--ink-3, var(--ink-2)); }
+:root[data-style] .ri-prev .scn-tbl td:nth-child(2) { white-space: normal; overflow-wrap: anywhere; }
+:root[data-style] .ri-skip { margin-top: 12px; }
+:root[data-style] .ri-skip summary { cursor: pointer; font-weight: 500; font-size: 14px; padding: 6px 0; }
+:root[data-style] .ri-skip ul { list-style: none; margin: 4px 0 0; padding: 0; max-height: 180px; overflow: auto; overscroll-behavior: contain; font-size: 13px; }
+:root[data-style] .ri-skip li { display: grid; grid-template-columns: 4.6em minmax(0, 1fr) minmax(0, 1.4fr); gap: 10px; padding: 6px 2px; border-top: 1px solid var(--stroke); }
+:root[data-style] .ri-row { color: var(--ink-3, var(--ink-2)); font-variant-numeric: tabular-nums; white-space: nowrap; }
+:root[data-style] .ri-lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-style] .ri-why { color: var(--ink-2); }
+:root[data-style] .ri-more { display: block !important; color: var(--ink-3, var(--ink-2)); }
+:root[data-style] .ri-to { margin: 16px 0 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 8px; }
+:root[data-style] .ri-to legend { padding: 0; margin-bottom: 6px; font-weight: 500; font-size: 14px; }
+:root[data-style] .ri-opt { display: grid; grid-template-columns: minmax(10.5em, auto) minmax(0, 1fr); align-items: center; gap: 4px 12px; }
+:root[data-style] .ri-opt .check { margin: 0; font-weight: 400; min-height: 44px; }
+:root[data-style] .ri-opt .check input { accent-color: var(--teal); }
+:root[data-style] .ri-sub { margin: 0 !important; }
+:root[data-style] .ri-sub > :is(input, select) { width: 100%; min-height: 44px; }
+:root[data-style] .ri-sub > :disabled { opacity: .5; }
+:root[data-style="relief"] :is(.ri-n, .ri-drop) { box-shadow: var(--nm-in); }
+:root[data-style] .ri-act { justify-content: flex-end; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
+:root[data-style] .ri-act .btn.primary { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 560px) {
+  :root[data-style] .ri-opt { grid-template-columns: minmax(0, 1fr); }
+  :root[data-style] .ri-sub { padding-left: 32px; }
+  :root[data-style] .ri-skip li { grid-template-columns: 4.2em minmax(0, 1fr); }
+  :root[data-style] .ri-why { grid-column: 2; }
+  :root[data-style] .ri-n b { font-size: 20px; }
+  :root[data-style] .ri-act .btn { flex: 1 1 auto; }
+}
+
 /* ---------------------------------------------------------------- phones and narrow windows */
 @media (max-width: 860px) {
   :root[data-style] .scn { grid-template-columns: minmax(0, 1fr); }

@@ -56,6 +56,7 @@
           <li><b>6 m and 10 m:</b> local to worldwide, depending on the sun. Voice is usually USB.</li>
           <li><b>20 m:</b> the busiest worldwide band during the day (USB).</li>
           <li><b>40 m, 80 m, 160 m:</b> regional chat and nets, best at night (LSB).</li>
+          <li><b>Digital (FT8):</b> tiny text messages from all over the world, decoded for you. <button class="linkish" data-act="hm-ft8" type="button">See FT8 decodes</button></li>
           <li class="muted">Band edges follow your region's plan where known, but check your national band plan before relying on a spot.</li></ul></div>
       </div>
     </div>
@@ -125,6 +126,7 @@
   RS.act['hm-nudge'] = b => hdial.nudge(parseInt(b.dataset.n));
   RS.act['hm-mode'] = b => { RS.autoMode = false; RS.store.set('automode', false); RS.setMode(b.dataset.m); };
   RS.act['hm-fav'] = () => RS.toggleFav(RS.vfo(), RS.curMode());
+  RS.act['hm-ft8'] = () => { RS.pages.messages.kind = 'ham'; RS.go('messages'); RS.pages.messages.switch('ham'); };
   RS.act['hm-aprs'] = () => {
     if (RS.st.aprs) { RS.send({ cmd: 'aprs', on: false }); return; }
     const f = (RS.region && RS.region.aprs) || 144.8e6;          // the APRS frequency of the chosen region

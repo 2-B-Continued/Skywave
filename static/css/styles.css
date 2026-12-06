@@ -546,6 +546,7 @@
 }
 :root[data-style="folio"] :is(.card, .hw, details.more, .sat-card, .sensor) { border: 0; border-top: 1px solid var(--ink); padding: 16px 0 0; }
 :root[data-style="folio"] .card .card { border-top-color: var(--stroke); }
+:root[data-style="folio"] .modal { background: var(--chassis); }    /* paper surfaces are transparent: a dialog needs the page colour or the page shows through */
 :root[data-style="folio"] h3 { font-family: var(--f-disp); font-size: 26px; font-weight: 400; letter-spacing: -.01em; }
 :root[data-style="folio"] .hw-big { font-family: var(--f-disp); }
 :root[data-style="folio"] .freq .sig-dot, :root[data-style="folio"] .strength i.on { background: var(--accent); }

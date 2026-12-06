@@ -75,3 +75,108 @@
 .lp-api div, .kbd { margin: 3px 0; }
 .kbd { display: inline-block; font: 12px "Geist Mono", ui-monospace, monospace; padding: 2px 6px; border: 1px solid var(--line); border-radius: 4px; }
 #lp-smode { flex-wrap: wrap; }
+
+/* ---- Messages: Ham digital (FT8, WSPR). The decode table stacks into two-line rows when its card gets narrow. */
+.hd { display: flex; flex-direction: column; gap: 14px; }
+.hd > .banner { margin: 0; }
+.hd-ctl { display: flex; align-items: flex-end; gap: 12px 16px; flex-wrap: wrap; }
+.hd-ctl .seg button small { font-size: 11px; font-weight: 600; opacity: .7; margin-left: 4px; }
+.hd-ctl .seg button:disabled { cursor: not-allowed; opacity: .55; }
+.hd-band { flex: 0 1 240px; min-width: 0; }
+#ms-ham .hd-band select { width: 100%; min-height: 44px; }
+#ms-ham .hd-ctl .btn { min-height: 44px; }
+.hd-clock { margin-top: 14px; display: grid; gap: 8px; }
+.hd-cycle { height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 10%, transparent); overflow: hidden; }
+.hd-cycle i { display: block; height: 100%; width: 100%; transform-origin: left center; transform: scaleX(0); background: var(--teal); opacity: .35; }
+.hd-cycle.on i { opacity: 1; }
+:root[data-motion="full"] .hd-cycle.on i, :root[data-motion="light"] .hd-cycle.on i { transition: transform 1s linear; }
+.hd-status { color: var(--ink-2); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.hd-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 320px); gap: 14px; align-items: start; }
+.hd-grid > .card { min-width: 0; margin: 0; }
+.hd-dec { container-type: inline-size; }
+.hd-wrap { max-height: min(34rem, 70vh); overflow: auto; overscroll-behavior: contain; margin-top: 6px; border-radius: var(--r-sm, 8px); }
+.hd-wrap:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.hd-tbl { width: 100%; }
+.hd-tbl thead th { position: sticky; inset-block-start: 0; z-index: 1; background: var(--panel); }
+.hd-tbl td { padding-top: 7px !important; padding-bottom: 7px !important; }
+.hd-tbl .num { text-align: right; font-size: 13.5px; }
+.hd-tbl .hd-utc { text-align: left; color: var(--ink-2); font-family: var(--mono); font-size: 13.5px; }
+.hd-tbl :is(.num, .hd-utc) { width: 1%; white-space: nowrap; padding-inline: 8px 14px; }
+.hd-msg { font: 14px/1.4 var(--mono); overflow-wrap: anywhere; color: var(--ink); }
+.hd-msg b { font-weight: 700; }
+.hd-tbl tr.split td { border-top: 1px solid color-mix(in srgb, var(--ink) 22%, transparent); }
+.hd-tbl tr.cq td:first-child { box-shadow: inset 3px 0 0 var(--teal); }
+.hd-tbl tr.cq td { background: color-mix(in srgb, var(--teal) 8%, transparent); }
+.hd-cqw { color: var(--teal); }
+.hd-tbl tr.hit td { background: color-mix(in srgb, var(--amber) 16%, transparent); }
+.hd-tbl tr.hit td:first-child { box-shadow: inset 3px 0 0 var(--amber); }
+.hd-grid-sq { text-decoration: underline dotted; text-underline-offset: 3px; }
+:root[data-motion="full"] .hd-tbl tr.fresh td { animation: hd-in .6s ease-out; }
+@keyframes hd-in { from { background: color-mix(in srgb, var(--teal) 22%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .hd-tbl tr.fresh td { animation: none !important; } .hd-cycle i { transition: none !important; } }
+@container (width < 520px) {
+  .hd-tbl, .hd-tbl tbody, .hd-tbl tr { display: block; }
+  .hd-tbl thead { display: none; }
+  .hd-tbl tr { display: grid; grid-template-columns: auto auto auto 1fr; column-gap: 12px; padding: 8px 10px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); }
+  .hd-tbl tr.split { border-top: 1px solid color-mix(in srgb, var(--ink) 22%, transparent); }
+  .hd-tbl td { display: block; padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; font-size: 12.5px; color: var(--ink-2); text-align: left !important; }
+  .hd-tbl td.hd-msg { grid-column: 1 / -1; grid-row: 1; font-size: 14px; color: var(--ink); margin-bottom: 2px; }
+  .hd-tbl td:nth-child(2)::after { content: " dB"; }
+  .hd-tbl td:nth-child(3)::after { content: " s"; }
+  .hd-tbl td:nth-child(4)::after { content: " Hz"; }
+  .hd-tbl tr.cq { background: color-mix(in srgb, var(--teal) 8%, transparent); box-shadow: inset 3px 0 0 var(--teal); }
+  .hd-tbl tr.hit { background: color-mix(in srgb, var(--amber) 16%, transparent); box-shadow: inset 3px 0 0 var(--amber); }
+}
+/* WSPR rows: the call is the row header; on a narrow card each row becomes call, grid and distance over the numbers */
+:root[data-style] .hd-tbl tbody th.hd-wcall { font: 700 14px/1.4 var(--mono); color: var(--ink); text-transform: none; letter-spacing: 0; background: none;
+  padding: 7px 10px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 6%, transparent); white-space: nowrap; }
+.hd-tbl.wspr .hd-wgrid { font: 14px/1.4 var(--mono); white-space: nowrap; }
+/* in the full table the row header takes the same row treatments as the cells: hover, watch-word hit, slot divider */
+@container (width >= 620px) {
+  @media (hover: hover) { :root[data-style] .hd-tbl tbody tr:hover th.hd-wcall { background: color-mix(in srgb, var(--ink) 4%, transparent); } }
+  :root[data-style] .hd-tbl tbody tr.hit th.hd-wcall { background: color-mix(in srgb, var(--amber) 16%, transparent); }
+  :root[data-style] .hd-tbl tbody tr.split th.hd-wcall { border-top: 1px solid color-mix(in srgb, var(--ink) 22%, transparent); }
+}
+/* every WSPR column sized to its content, so the spare width spreads evenly instead of opening one wide gap */
+.hd-tbl.wspr :is(th, td) { width: 1%; }
+.hd-tbl.wspr .hd-unit { color: var(--ink-2); font-size: 12px; }
+.hd-tbl.wspr th.hd-km, .hd-tbl.wspr td.hd-km { padding-inline-end: 10px; }
+.hd-tbl.wspr .hd-ku { display: none; }
+@container (width < 620px) {
+  .hd-tbl.wspr, .hd-tbl.wspr tbody { display: block; }
+  .hd-tbl.wspr thead { display: none; }
+  .hd-tbl.wspr tr { display: grid; grid-template-columns: auto auto auto auto 1fr; grid-template-areas: "call call grid grid km" "utc db dt hz ." "dr dr pw pw pw";
+    column-gap: 12px; row-gap: 1px; padding: 8px 10px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); }
+  .hd-tbl.wspr tr.split { border-top: 1px solid color-mix(in srgb, var(--ink) 22%, transparent); }
+  :root[data-style] .hd-tbl.wspr :is(td, th.hd-wcall) { display: block; padding: 0 !important; border: 0; background: none; box-shadow: none; font-size: 12.5px; color: var(--ink-2); text-align: left; width: auto; }
+  :root[data-style] .hd-tbl.wspr th.hd-wcall { grid-area: call; font-size: 14.5px; color: var(--ink); }
+  :root[data-style] .hd-tbl.wspr td.hd-wgrid { grid-area: grid; font-size: 14px; color: var(--ink); }
+  :root[data-style] .hd-tbl.wspr td.hd-km { grid-area: km; text-align: right; font-size: 13px; color: var(--ink); }
+  .hd-tbl.wspr .hd-ku { display: inline; }
+  .hd-tbl.wspr td.hd-utc { grid-area: utc; }
+  .hd-tbl.wspr td.hd-db { grid-area: db; }
+  .hd-tbl.wspr td.hd-dt { grid-area: dt; }
+  .hd-tbl.wspr td.hd-hz { grid-area: hz; }
+  .hd-tbl.wspr td.hd-dr { grid-area: dr; }
+  .hd-tbl.wspr td.hd-pw { grid-area: pw; }
+  .hd-tbl.wspr td.hd-db::after { content: " dB"; }
+  .hd-tbl.wspr td.hd-dt::after { content: " s"; }
+  .hd-tbl.wspr td.hd-hz::after { content: " Hz"; }
+  .hd-tbl.wspr td.hd-dr::before { content: "drift "; }
+  .hd-tbl.wspr td.hd-dr::after { content: " Hz"; }
+  .hd-tbl.wspr td.hd-pw::after { content: " · " attr(title); }
+}
+.hd-calls { list-style: none; margin: 10px 0 0; padding: 0; max-height: min(34rem, 70vh); overflow: auto; overscroll-behavior: contain; }
+.hd-calls li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); }
+.hd-call { font: 700 14.5px/1.3 var(--mono); overflow-wrap: anywhere; }
+.hd-where { font-size: 13px; color: var(--ink); text-align: right; font-variant-numeric: tabular-nums; }
+.hd-meta { grid-column: 1 / -1; font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.hd-help { margin: 0; }
+.hd-help > summary { cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; }
+.hd-help-body { max-width: 72ch; line-height: 1.55; }
+.hd-help-body p { margin: 8px 0; }
+.hd-keys { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 10px 0; }
+.hd-keys dt { font: 700 13px/1.5 var(--mono); }
+.hd-keys dd { margin: 0; }
+@media (max-width: 900px) { .hd-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) { .hd-ctl { align-items: stretch; } .hd-ctl > * { flex: 1 1 100%; } .hd-ctl .seg button { flex: 1; } }

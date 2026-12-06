@@ -1,5 +1,57 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **"Only hearing noise?" on the Radio page.** When the radio hears only hiss for a reason a setting can fix, a short
+  tip under the station says what is wrong in plain words, with one button to fix it: the wrong radio type for the
+  band (Narrow FM or AM on an FM music station, Wide FM on the airband or on walkie-talkie, ham and marine channels),
+  tuned just beside a strong signal, the gain turned almost all the way down, or "Quiet between stations" set above
+  the signal or so high nothing gets through. If nothing at all comes in across the FM band for half a minute, it
+  points at the antenna and offers to find the strongest FM station. Tips only appear after several seconds of the
+  same evidence, one at a time; "Not now" and "Don't show this again" keep them out of the way, and Sound and tuning
+  can bring hidden ones back.
+- **Scanner: import a channel list from a CSV file.** "Import from CSV" (under the lists, or in "Edit this list")
+  reads a RadioReference frequency export, or most other scanner-software CSV files, into a new list named after the
+  file or into one of your own lists. Before anything is saved you see how many channels will be added, the first
+  rows, and every skipped row with the reason. Digital and encrypted channels (P25, DMR, NXDN, D-STAR, TETRA and so
+  on) are always skipped, because the scanner only plays analogue speech. Repeated frequencies are merged. The file
+  is read in your browser and never uploaded; only the channels are saved, and the server checks them again.
+- **Hydrogen line in the Lab.** A new Hydrogen tab points you at the Milky Way's neutral hydrogen at 1420.4 MHz. It
+  averages the sky for 10 seconds to an hour with a running picture and progress, removes the radio's own bandpass by
+  frequency switching or with a cold-sky reference, and plots the hump against velocity (relative to the local
+  standard of rest when your location and the antenna's pointing are known), with the rest frequency marked. It
+  says whether hydrogen was found, how fast the gas moves and how wide the line is, shows where the galaxy's plane is
+  in your sky right now, and saves the result as a picture or CSV and compares it with the previous one. Plain notes
+  explain the dish or horn, LNA and filter it needs (the stock antenna shows nothing). The simulator has a faint
+  hydrogen hump so the tool can be tried without hardware. It replaces the Integrator's old hydrogen preset button.
+- **Ham digital on the Messages page: FT8.** Pick a band (160 m to 2 m) and Skywave tunes the standard FT8 frequency,
+  decodes every 15-second slot as it ends and lists each transmission: time, strength in dB, timing, audio
+  frequency and the message. Calls for anyone (CQ) stand out, and a Heard list shows each callsign with its grid
+  square and its distance from you. A short guide explains how to read a contact. Shortwave bands need direct
+  sampling, an upconverter or an RTL-SDR Blog V4, and the page says so. The decoder is built in (no extra program) and
+  takes well under a second per slot on a desktop. The simulator now has a busy FT8 band on 14.074 MHz.
+- **Ham digital: WSPR.** The same view switches between FT8 and WSPR. WSPR stations are low-power beacons, and each line says
+  who was heard, where they are and how strong: time, dB, timing, audio frequency, drift, callsign, grid square, power
+  and distance from you. Pick a band from 2200 m to 2 m and Skywave tunes its WSPR frequency, gathers each two-minute
+  slot that starts on an even minute and decodes it in the background a few seconds after it ends; the status line
+  counts down to the next slot. Beacons that send a short code with a six-character grid are named once their full
+  call has been heard. The decoder is built in and hears beacons down to about −28 dB. The simulator has a few WSPR
+  beacons on 14.0956 MHz. Morse auto-decoding and the noise tips stay off while FT8 or WSPR runs.
+
+### Security
+
+- Saved scanner lists are checked more strictly: frequencies must be ones the radio can tune, names lose control
+  characters, and the same frequency is kept once. Lists saved before keep working, and an older settings file still
+  restores them (leaving out channels the radio can't tune).
+- The CSV downloads (scanner activity, aircraft, aircraft messages, sensors) write text that starts like a
+  spreadsheet formula as plain text, so a channel name or a received message can't run as one.
+
+### Bug fixes
+
+- Folio style: dialogs and sheets were see-through, so the page behind showed through their text.
+
 ## 2026-12-04
 
 ### Bug fixes

@@ -1,11 +1,13 @@
-/* Skywave - the Messages page: text sent over the air. Aircraft messages (ACARS) and pagers (POCSAG), decoded live,
-   with watch words that raise an alert. Nothing here is written to disk; the server keeps the last few hundred in memory. */
+/* Skywave - the Messages page: text sent over the air. Aircraft messages (ACARS), pagers (POCSAG) and ham digital
+   modes (FT8 and WSPR, in hamdigital.js), decoded live, with watch words that raise an alert. Nothing here is written to disk; the server keeps the last few hundred in memory. */
 (function () {
   'use strict';
   const RS = window.RS, $ = RS.$, esc = RS.esc;
   const Ms = RS.pages.messages = {};
   Ms.kind = 'acars'; Ms.list = []; Ms.stopped = false; Ms.tap = {}; Ms.q = ''; Ms.hideNoise = true;
-  const tracking = () => RS.st.tap === Ms.kind;
+  Ms.tapName = () => Ms.kind === 'ham' ? (Ms.ham ? Ms.ham.mode : 'ft8') : Ms.kind;     // the server's name for the decoder
+  const TAPS = ['acars', 'pager', 'ft8', 'wspr'];
+  const tracking = () => RS.st.tap === Ms.tapName();
   const IATA = { QF: 'QFA', VA: 'VOZ', JQ: 'JST', ZL: 'RXA', TR: 'TGW', EK: 'UAE', SQ: 'SIA', NZ: 'ANZ', CX: 'CPA', EY: 'ETD', QR: 'QTR', MH: 'MAS',
     TG: 'THA', GA: 'GIA', BA: 'BAW', UA: 'UAL', DL: 'DAL', AA: 'AAL', CA: 'CCA', MU: 'CES', CZ: 'CSN', NH: 'ANA', JL: 'JAL', KE: 'KAL', AI: 'AIC', FJ: 'FJI', FX: 'FDX', '5X': 'UPS' };
   // ACARS gives the flight as the airline's two-letter code; planes broadcast the three-letter one. Turn one into the other.
@@ -15,8 +17,10 @@
 
   Ms.init = () => {
     $('#p-messages').innerHTML = `
-    <div class="page-head"><h2>Messages</h2><p>Some radio traffic is text, not voice. Airliners swap short messages with their airline (ACARS): position reports, arrival times, gate numbers, weather. Pagers still carry messages for some services. Skywave turns both into text as they arrive.</p></div>
-    <div class="seg" id="ms-kind" role="group" aria-label="Which messages" style="margin-bottom:14px"><button type="button" data-k="acars" aria-pressed="true">Aircraft</button><button type="button" data-k="pager" aria-pressed="false">Pagers</button></div>
+    <div class="page-head"><h2>Messages</h2><p>Some radio traffic is text, not voice. Airliners swap short messages with their airline (ACARS): position reports, arrival times, gate numbers, weather. Pagers still carry messages for some services. Radio amateurs trade tiny digital messages across the world (FT8) and run low-power beacons (WSPR). Skywave turns them into text as they arrive.</p></div>
+    <div class="seg" id="ms-kind" role="group" aria-label="Which messages" style="margin-bottom:14px"><button type="button" data-k="acars" aria-pressed="true">Aircraft</button><button type="button" data-k="pager" aria-pressed="false">Pagers</button><button type="button" data-k="ham" aria-pressed="false">Ham digital</button></div>
+    <div id="ms-ham" class="hd hide"></div>
+    <div id="ms-std">
     <div class="banner" id="ms-notice"><div class="txt" id="ms-notice-t"></div></div>
     <div class="card" style="margin-bottom:14px"><div class="row" id="ms-ctl"></div><div class="small muted" id="ms-chans" style="margin-top:8px"></div></div>
     <div class="card"><div class="card-head"><div><h3 id="ms-title">Messages</h3><div class="sub" id="ms-sub">Newest first</div></div>
@@ -29,31 +33,38 @@
         <div class="row"><label class="field grow">Add a word or number<input id="ms-word" placeholder="for example BA1 or G-EUPT"></label><button class="btn" data-act="ms-add" type="button">Add</button></div>
         <div class="row" style="margin-top:8px"><button class="btn small ghost" data-act="ms-notify" type="button" id="ms-notify">Alert me on this device</button></div></div>
       <div class="card" id="ms-more"></div>
-    </div>`;
+    </div></div>`;
     $('#ms-kind').onclick = e => { const b = e.target.closest('button'); if (!b) return; Ms.switch(b.dataset.k); };
     $('#ms-q').oninput = e => { Ms.q = e.target.value.trim().toLowerCase(); Ms.render(); };
     $('#ms-noise').onchange = e => { Ms.hideNoise = e.target.checked; Ms.render(); };
     $('#ms-word').onkeydown = e => { if (RS.isEnter(e)) RS.act['ms-add'](); };
-    RS.on('dl_msg', m => { Ms.list.unshift(m); if (Ms.list.length > 400) Ms.list.pop(); if (m.hit && m.hit.length) Ms.alert(m); if (RS.page === 'messages') Ms.render(true); });
-    RS.on('dl_history', m => { Ms.list = (m.list || []).slice().reverse(); if (m.tap && m.tap.name === Ms.kind) Ms.tap = m.tap; if (RS.page === 'messages') Ms.render(); });
-    RS.on('tap_state', m => { RS.st.tap = m.name; if (m.name === 'acars' || m.name === 'pager') Ms.tap = m; if (RS.page === 'messages') Ms.update(); });
+    Ms.ham.mount($('#ms-ham'));
+    RS.on('dl_msg', m => { Ms.list.unshift(m); if (Ms.list.length > 400) Ms.list.pop(); Ms.ham.add(m); if (m.hit && m.hit.length) Ms.alert(m); if (RS.page === 'messages') Ms.render(true); });
+    RS.on('dl_history', m => { Ms.list = (m.list || []).slice().reverse(); Ms.ham.rebuild(); if (m.tap && m.tap.name === Ms.tapName()) Ms.tap = m.tap; if (RS.page === 'messages') Ms.render(); });
+    RS.on('tap_state', m => { RS.st.tap = m.name; if (TAPS.includes(m.name)) Ms.tap = m; if (RS.page === 'messages') Ms.update(); });
     RS.on('state', () => { if (RS.page === 'messages') { Ms.ctl(); Ms.autostart(); } });
-    RS.on('hello', () => { Ms.words(); });
+    RS.on('hello', () => { Ms.words(); if (RS.page === 'messages') RS.send({ cmd: 'dl_history' }); });   // the page may open before the link is up
     RS.on('config', () => { Ms.words(); });
   };
   Ms.enter = () => { Ms.stopped = false; Ms.t0 = Date.now(); RS.send({ cmd: 'dl_history' }); Ms.autostart(); Ms.update(); };
-  Ms.leave = () => { if (RS.st.tap === 'acars' || RS.st.tap === 'pager') RS.send({ cmd: 'tap' }); };
-  Ms.freq = () => Ms.kind === 'pager' ? (RS.cfg.pager_freq || 0) : undefined;
+  Ms.leave = () => { if (TAPS.includes(RS.st.tap)) RS.send({ cmd: 'tap' }); };
+  Ms.freq = () => Ms.kind === 'pager' ? (RS.cfg.pager_freq || 0) : Ms.kind === 'ham' ? Ms.ham.band : undefined;
   Ms.autostart = () => {
     const now = Date.now();
     if (RS.page !== 'messages' || !RS.connected || Ms.stopped || tracking() || RS.st.job !== 'listen' || now - (Ms.lastTry || 0) < 3000) return;
+    const run = RS.st.tap;
+    if (!Ms.chosen && TAPS.includes(run)) {                     // another window already listens: show that instead of replacing it
+      if (run === 'ft8' || run === 'wspr') Ms.ham.mode = run;
+      Ms.switch(run === 'ft8' || run === 'wspr' ? 'ham' : run);
+      return;
+    }
     if (Ms.kind === 'pager' && !Ms.freq()) return;              // a pager channel has to be chosen first
-    Ms.lastTry = now; RS.send({ cmd: 'tap', name: Ms.kind, freq: Ms.freq() });
+    Ms.lastTry = now; RS.send({ cmd: 'tap', name: Ms.tapName(), freq: Ms.freq() });
   };
   Ms.switch = k => {
-    Ms.kind = k; RS.$$('#ms-kind button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === k)));
-    Ms.stopped = false; Ms.tap = {};
-    if (RS.st.tap && RS.st.tap !== k) RS.send({ cmd: 'tap' });
+    Ms.kind = k; Ms.chosen = true; RS.$$('#ms-kind button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === k)));
+    Ms.stopped = false; if (RS.st.tap !== Ms.tapName()) Ms.tap = {}; else RS.send({ cmd: 'dl_history' });
+    if (RS.st.tap && RS.st.tap !== Ms.tapName()) RS.send({ cmd: 'tap' });
     setTimeout(Ms.autostart, 300); Ms.update();
   };
   Ms.ctl = () => {
@@ -67,6 +78,11 @@
     }
   };
   Ms.update = () => {
+    const ham = Ms.kind === 'ham';
+    $('#ms-ham').classList.toggle('hide', !ham);
+    $('#ms-std').classList.toggle('hide', ham);
+    $('#ms-notice').classList.toggle('hide', ham);
+    if (ham) { Ms.ham.update(); return; }
     const ac = Ms.kind === 'acars';
     $('#ms-notice-t').innerHTML = ac ? '<strong>The radio is used for aircraft messages while you are here</strong>It listens on the usual message channels for your region at once. Planes and aircraft messages need the radio at different frequencies, so they cannot run together on one dongle.'
       : '<strong>Pager messages can be private</strong>They can include names, addresses and medical details. In many countries it is against the law to record pager messages or pass them on. Skywave only shows them here and does not save them.';
@@ -80,6 +96,7 @@
   };
   Ms.noise = m => m.kind === 'acars' && (m.label === 'Q0' || m.label === '_d' || m.label === 'SQ') && !m.text;
   Ms.render = flash => {
+    if (Ms.kind === 'ham') { Ms.ham.render(flash); return; }
     const L = Ms.list.filter(m => m.kind === Ms.kind && !(Ms.hideNoise && Ms.noise(m)) && (!Ms.q || JSON.stringify([m.text, m.flight, m.reg, m.addr, m.what]).toLowerCase().includes(Ms.q)));
     const live = (RS.pages.planes.live || RS.pages.planes.list || []);
     $('#ms-list').innerHTML = L.slice(0, 150).map((m, i) => {
@@ -107,6 +124,7 @@
   RS.act['ms-del'] = b => saveWords((RS.cfg.watch_words || []).filter(x => x !== b.dataset.w));
   RS.act['ms-notify'] = () => { if ('Notification' in window) Notification.requestPermission().then(() => Ms.words()); };
   RS.act['ms-go'] = () => {
+    if (Ms.kind === 'ham') { Ms.ham.go(); return; }
     if (tracking()) { Ms.stopped = true; RS.send({ cmd: 'tap' }); return; }
     Ms.stopped = false;
     if (Ms.kind === 'pager') {
@@ -124,7 +142,7 @@
   RS.act['ms-plane'] = b => { const pl = RS.pages.planes; pl.sel = b.dataset.id; RS.go('planes'); };
   // An alert for a watch word: a toast here, and a system notification when this device allows it.
   Ms.alert = m => {
-    const what = m.kind === 'acars' ? (m.flight || m.reg || 'Aircraft') + ': ' + (m.text || m.what || '') : 'Pager ' + m.addr + ': ' + (m.text || '');
+    const what = m.kind === 'acars' ? (m.flight || m.reg || 'Aircraft') + ': ' + (m.text || m.what || '') : m.kind === 'pager' ? 'Pager ' + m.addr + ': ' + (m.text || '') : String(m.mode || m.kind).toUpperCase() + ': ' + (m.text || '');
     RS.toast('Watch word "' + m.hit[0] + '" - ' + what.slice(0, 120), 'warn');
     RS.notify && RS.notify('Watch word: ' + m.hit[0], what.slice(0, 200));
   };

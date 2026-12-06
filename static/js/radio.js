@@ -689,6 +689,7 @@
           <button class="btn rdx-seek" data-act="rd-seek" data-dir="1" aria-label="Next station" title="Next station">${RS.icon('seekr')}</button>
         </div>
       </div>
+      <div class="rdx-noise" id="rd-noise" role="status" aria-live="polite"></div>
       <div class="rdx-tuner">
         <button class="btn rdx-nudge" data-act="rd-nudge" data-n="-1" aria-label="Tune down one step" title="Down one step">${RS.icon('left')}</button>
         <canvas class="rdx-ribbon" id="rd-cv"></canvas>
@@ -735,6 +736,7 @@
             <label class="field">Tuning step<select id="rd-step"><option value="">Automatic</option><option value="1000">1 kHz</option><option value="5000">5 kHz</option><option value="9000">9 kHz (AM radio)</option><option value="12500">12.5 kHz</option><option value="25000">25 kHz</option><option value="50000">50 kHz</option><option value="100000">100 kHz (FM radio)</option><option value="1000000">1 MHz</option></select></label>
             <label class="field">Search sensitivity <span class="hint">How far above the background noise a signal must stand to count as a station.</span><input type="range" id="rd-thr" min="5" max="20" step="1"></label>
           </div>
+          <p class="tiny muted rdx-noise-back" id="rd-nh-back" hidden></p>
         </section>
       </div>
     </div>
@@ -839,6 +841,70 @@
     tuner.dirty = true;
     details(f, m, snr);
   };
+
+  // ---------------------------------------------------------------- "Only hearing noise?"
+  // The server spots the usual causes of hearing only hiss (noisehelp.py) and lists them in the state, most useful first,
+  // once the evidence has held for a few seconds. This shows one at a time with a one-click fix. "Not now" hides that tip
+  // for ten minutes; "Don't show this again" hides it for good on this device (Sound and tuning can bring them back).
+  const NH_OFF = 'nh_off', nhSnooze = {};
+  let nhShown = '', nhTip = null;
+  const nhOff = () => { const v = RS.store.get(NH_OFF, []); return Array.isArray(v) ? v : []; };
+  function noiseUi() {
+    const box = $('#rd-noise'); if (!box) return;
+    const st = RS.st || {}, now = Date.now(), off = nhOff();
+    const tip = RS.page === 'radio' && st.job === 'listen' && !st.scan && Array.isArray(st.noise)
+      ? st.noise.find(t => t && t.id && !off.includes(t.id) && !(nhSnooze[t.id] > now)) : null;
+    nhTip = tip || null;
+    const key = tip ? tip.id + '|' + tip.title + '|' + tip.text + '|' + tip.label : '';
+    if (key !== nhShown) {
+      nhShown = key;
+      box.innerHTML = tip ? '<div class="rdx-noise-card" data-tip="' + esc(tip.id) + '"><span class="rdx-noise-k">Only hearing noise?</span>' +
+        '<p class="rdx-noise-t"><b>' + esc(tip.title) + '.</b> ' + esc(tip.text) + '</p><div class="rdx-noise-acts">' +
+        '<button class="btn small primary" type="button" data-act="nh-fix">' + esc(tip.label) + '</button>' +
+        (tip.alt ? '<button class="btn small" type="button" data-act="nh-fix" data-alt="1">' + esc(tip.alt_label || 'Other fix') + '</button>' : '') +
+        '<button class="btn small ghost" type="button" data-act="nh-later">Not now</button>' +
+        '<button class="linkish rdx-noise-never" type="button" data-act="nh-never">Don\'t show this again</button></div></div>' : '';
+      box.classList.toggle('on', !!tip);
+    }
+    const back = $('#rd-nh-back');
+    if (back) {
+      const n = off.length, h = n ? (n === 1 ? 'One noise tip is hidden.' : n + ' noise tips are hidden.') + ' <button class="linkish" type="button" data-act="nh-back">Show them again</button>' : '';
+      if (back._h !== h) { back._h = h; back.innerHTML = h; back.hidden = !n; }
+    }
+  }
+  RS.on('state', noiseUi);
+  RS.on('page', p => { if (p === 'radio') { nhShown = '\u0000'; noiseUi(); } });
+  function nhApply(fix) {
+    if (!fix) return;
+    if (fix.kind === 'mode') { RS.setMode(fix.mode); RS.toast('Switched to ' + ((RS.MODES[fix.mode] || {}).long || fix.mode) + '.'); }
+    else if (fix.kind === 'tune') RS.goFreq(fix.freq);
+    else if (fix.kind === 'gain') {
+      const ch = fix.auto ? { gain_auto: true } : { gain_auto: false, gain_db: fix.db };
+      RS.api('config', { changes: ch }).then(r => { if (r && r.config) RS.cfg = r.config; RS.toast(fix.auto ? 'Gain set to automatic.' : 'Gain raised to ' + fix.db + ' dB.'); }).catch(e => RS.toast(e.message, 'bad'));
+    } else if (fix.kind === 'squelch') {
+      const on = $('#rd-sqon'), sl = $('#rd-sq'); if (!on || !sl) return;
+      on.checked = true; sl.value = fix.db; if (sl._scaleUpd) sl._scaleUpd();
+      sl.dispatchEvent(new Event('change'));
+      RS.toast('\u201cQuiet between stations\u201d now opens at ' + fix.db + ' dB.');
+    } else if (fix.kind === 'fm') {
+      const b = RS.BANDS.find(x => x.id === 'fm'); if (!b) return;
+      const pk = RS.peaks.filter(p => p.f >= b.lo && p.f <= b.hi).sort((x, y) => (y.db || 0) - (x.db || 0))[0];
+      if (tuner) tuner.setBand('fm', false);
+      if (pk) { RS.tune(pk.f, { mode: 'wfm', recenter: true }); RS.toast('Tuned to ' + RS.fmt(pk.f, 'wfm') + ', the strongest FM station found so far.'); }
+      else { RS.tune(RS.snap((b.lo + b.hi) / 2, 'wfm', null), { mode: 'wfm', recenter: true }); RS.findStations(b.lo, b.hi, 'wfm', 'FM stations'); }
+    }
+  }
+  // the tip's buttons vanish with it: put keyboard focus somewhere sensible instead of dropping it on the page
+  const nhRefocus = sel => { const a = document.activeElement; if (a && a !== document.body && a.isConnected) return; const el = $(sel); if (el) el.focus({ preventScroll: true }); };
+  RS.act['nh-fix'] = b => { const t = nhTip; if (!t) return; nhSnooze[t.id] = Date.now() + 15000; nhApply(b.dataset.alt ? t.alt : t.fix); noiseUi(); nhRefocus('#rd-listen'); };
+  RS.act['nh-later'] = () => { const t = nhTip; if (!t) return; nhSnooze[t.id] = Date.now() + 600000; noiseUi(); nhRefocus('#rd-listen'); };
+  RS.act['nh-never'] = () => {
+    const t = nhTip; if (!t) return;
+    const off = nhOff(); if (!off.includes(t.id)) off.push(t.id);
+    RS.store.set(NH_OFF, off); noiseUi(); nhRefocus('#rd-listen');
+    RS.toast('That tip will not come back. Sound and tuning can show it again.');
+  };
+  RS.act['nh-back'] = () => { RS.store.set(NH_OFF, []); for (const k in nhSnooze) delete nhSnooze[k]; noiseUi(); nhRefocus('#rd-sqon'); RS.toast('Noise tips will show again when they apply.'); };
 
   // ---------------------------------------------------------------- about this station
   let lastInfo = '';

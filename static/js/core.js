@@ -339,6 +339,7 @@
     const cur = RS.st.job;
     if (RS.st.air) { if (RS.page !== 'planes') RS.send({ cmd: 'airwatch', on: false }); return; }
     if (cur === 'record' || cur === 'health' || cur === 'calibrate') return;
+    if (cur === 'hline' && RS.page === 'lab') return;                                  // a hydrogen line observation started in the Lab
     if (RS.page === 'home' && cur === 'adsb' && RS.pages.home.keepPlanes) return;      // the Home plane radar asked for this
     if (job === 'listen' && (cur === 'listen' || cur === 'sweep')) return;
     if (cur === job) return;
@@ -391,7 +392,7 @@
     // be written into that layer
     RS.setText(btn.querySelector(':scope > span:not([aria-hidden])'), A.on ? 'Sound on' : 'Start sound');
     btn.classList.toggle('primary', !A.on);
-    const busy = job === 'adsb' || job === 'ism' || job === 'record' || job === 'health' || job === 'sweep';
+    const busy = job === 'adsb' || job === 'ism' || job === 'record' || job === 'health' || job === 'sweep' || job === 'hline';
     let title = 'Ready', sub = A.on ? 'Sound is on.' : 'Sound is off.';
     if (!RS.connected) { title = 'Not connected'; sub = 'Trying to reach Skywave...'; }
     else if (st.error) { title = 'No radio found'; sub = 'See the message at the top of the page.'; }
@@ -400,6 +401,7 @@
     else if (job === 'ism') { title = 'Reading sensors'; sub = 'The radio is busy listening for sensors, so there is no sound.'; }
     else if (job === 'record') { title = 'Recording a satellite'; sub = 'The radio is busy recording. Sound is off until it finishes.'; }
     else if (job === 'health') { title = 'Checking the radio'; sub = 'This takes about 20 seconds.'; }
+    else if (job === 'hline') { title = 'Observing the hydrogen line'; sub = 'The radio is averaging the sky at 1420.4 MHz, so there is no sound.'; }
     else if (job === 'sweep') { title = 'Looking for stations'; sub = 'Sound is paused while the radio searches.'; }
     else if (st.scan) {
       if (st.scan.state === 'locked' && st.scan.cur) { title = st.scan.cur.label || RS.fmt(st.scan.cur.f); sub = RS.fmt(st.scan.cur.f) + ' - ' + st.scan.name; }

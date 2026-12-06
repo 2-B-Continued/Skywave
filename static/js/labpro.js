@@ -85,12 +85,10 @@
       '<canvas class="lp-cv square" id="lp-scv" aria-label="I/Q scope"></canvas><div class="row tight"><label class="check"><input type="checkbox" id="lp-persist" checked><span>Persistence</span></label><label class="field">Eye symbol rate<input type="number" id="lp-eyesr" value="4800" step="100" style="width:110px"></label></div>') +
     card('Calibrate from a known carrier', 'Tune near a signal whose exact frequency you know (a beacon, a GPS-locked station, a VOR, a calibrated generator). Skywave works out the dongle\'s frequency error from the counter.',
       row('Its true frequency', '<input type="number" id="lp-known" step="1" placeholder="Hz, for example 113600000" aria-label="True frequency in Hz">') + '<div class="lb-meas" id="lp-cal"></div><div class="row tight"><button class="btn small primary" data-act="lp-cal">Apply this correction</button></div>');
-  P.integ = () => card('Spectrum integrator', 'Averages the spectrum for minutes or hours, so signals far below the noise (the hydrogen line from the Milky Way, weak beacons, faint spurs) slowly appear. Capture a baseline with the antenna pointed away, then subtract it.',
+  P.integ = () => card('Spectrum integrator', 'Averages the spectrum for minutes or hours, so signals far below the noise (weak beacons, faint spurs, meteor scatter) slowly appear. Capture a baseline with the antenna pointed away, then subtract it. For the hydrogen line, use the Hydrogen tab.',
     '<div class="row tight"><button class="btn primary" data-act="lp-in-go" id="lp-in-go">Start</button><button class="btn" data-act="lp-in-reset">Reset</button><button class="btn" data-act="lp-in-base">Use as baseline</button><button class="btn ghost" data-act="lp-in-nobase">Clear baseline</button><button class="btn" data-act="lp-in-csv">Download CSV</button></div>' +
     '<div class="lb-meas" id="lp-in-st"></div><canvas class="lp-cv tall" id="lp-incv" aria-label="Integrated spectrum"></canvas>' +
-    '<div class="row tight"><label class="check"><input type="checkbox" id="lp-in-diff"><span>Show the difference from the baseline</span></label><label class="field">Smoothing<select id="lp-in-sm"><option value="1">None</option><option value="3">3 points</option><option value="7" selected>7 points</option><option value="15">15 points</option></select></label></div>') +
-    card('Hydrogen line preset', 'Neutral hydrogen in our galaxy glows at 1420.4058 MHz. It needs a dish or horn, a hydrogen-line LNA and its filter (powered by the bias tee) and an hour or more of integration.',
-      '<div class="row tight"><button class="btn" data-act="lp-h1">Tune for the hydrogen line</button></div>');
+    '<div class="row tight"><label class="check"><input type="checkbox" id="lp-in-diff"><span>Show the difference from the baseline</span></label><label class="field">Smoothing<select id="lp-in-sm"><option value="1">None</option><option value="3">3 points</option><option value="7" selected>7 points</option><option value="15">15 points</option></select></label></div>');
   P.logger = () => card('Signal logger', 'Records the signal at the tuned frequency over time: propagation, fading, antenna tests, interference that comes and goes.',
     '<div class="row tight"><button class="btn primary" data-act="lp-lg-go" id="lp-lg-go">Start logging</button><button class="btn" data-act="lp-lg-clear">Clear</button><button class="btn" data-act="lp-lg-csv">Download CSV</button><label class="field">Every<select id="lp-lg-iv"><option value="0.5">0.5 s</option><option value="1" selected>1 s</option><option value="5">5 s</option><option value="30">30 s</option><option value="60">1 min</option></select></label><label class="field">Show the last<select id="lp-lg-win"><option value="120">2 min</option><option value="600" selected>10 min</option><option value="3600">1 hour</option><option value="86400">everything</option></select></label></div>' +
     '<canvas class="lp-cv tall" id="lp-lgcv" aria-label="Signal log chart"></canvas><div class="lb-meas" id="lp-lg-st"></div>');
@@ -137,6 +135,7 @@
     const L = RS.live, el = $('#lp-bw'); if (!L) { el.innerHTML = '<div class="muted">Waiting for the spectrum.</div>'; return; }
     const binHz = L.fs / 1024, lo = L.center - L.fs / 2, vfo = RS.vfo(), bw = RS.st.bw || 12000;
     const c = Math.round((vfo - lo) / binHz), half = Math.max(2, Math.round(bw / binHz));
+    if (c < 0 || c >= 1024) { el.innerHTML = '<div class="muted">The tuned frequency is outside the spectrum on screen.</div>'; return; }
     let pk = c, pv = -999; for (let i = Math.max(0, c - half); i < Math.min(1024, c + half); i++) { const v = dbAt(L, i); if (v > pv) { pv = v; pk = i; } }
     const width = dB => { let a = pk, b = pk; while (a > 0 && dbAt(L, a - 1) > pv - dB) a--; while (b < 1023 && dbAt(L, b + 1) > pv - dB) b++; return (b - a + 1) * binHz; };
     // power over bins a..b; null when most of that span lies outside the band on screen (an edge channel has no neighbour)
@@ -311,11 +310,6 @@
   RS.act['lp-in-base'] = () => { const a = inAvg(); if (!a) { RS.toast('Integrate for a while first.', 'bad'); return; } In.base = a; In.sum = null; In.n = 0; In.ms = 0; In.t0 = Date.now(); RS.toast('Baseline captured. Point the antenna at the target and keep integrating.'); drawInteg(); };
   RS.act['lp-in-nobase'] = () => { In.base = null; drawInteg(); };
   RS.act['lp-in-csv'] = () => { const a = inAvg(); if (!a) return; save('integrated-' + stamp() + '.csv', 'frequency_hz,average_db,baseline_db,difference_db\n' + a.map((v, i) => { const f = In.center - In.fs / 2 + (i + 0.5) * In.fs / 1024; return f.toFixed(0) + ',' + v.toFixed(3) + ',' + (In.base ? In.base[i].toFixed(3) : '') + ',' + (In.base ? (v - In.base[i]).toFixed(3) : ''); }).join('\n'), 'text/csv'); };
-  RS.act['lp-h1'] = () => {
-    RS.send({ cmd: 'tune', freq: 1420.4058e6, mode: 'raw', recenter: true });
-    RS.setDisp && RS.setDisp({ avgtrace: true });
-    RS.toast('Tuned to 1420.4058 MHz. Turn on the bias tee in Front end if your LNA needs power, then start the integrator.');
-  };
   RS.on('labpane', p => { if (p === 'integ') drawInteg(); if (p === 'logger') drawLog(); });
 
   // ---------------------------------------------------------------- logger

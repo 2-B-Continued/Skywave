@@ -23,6 +23,7 @@ import numpy as np
 
 import adsb
 import gainmem
+import noisehelp
 import sensorstore
 import afsk
 import banks as banks_mod
@@ -30,8 +31,11 @@ import captions as captions_mod
 import morse as morse_mod
 import ais as ais_mod
 import datalink
+import ft8
+import wspr
 import regions
 import prolab
+import hline as hline_mod
 import dsp
 import lab as lab_mod
 import iq_tools
@@ -283,6 +287,8 @@ class Engine(threading.Thread):
         self.sweep = None
         self.health = None
         self.calib = None
+        self.hl = None                          # a hydrogen line observation in progress
+        self.hl_ref = None                      # the last reference (cold sky) spectrum, for later observations
         self.ism = None
         self.recbb = None
         self.doppler = None
@@ -307,7 +313,7 @@ class Engine(threading.Thread):
         self._ais_pub = 0.0
         self.dl = None                          # aircraft messages / pagers / weather balloons riding on the listen job
         self.sondes = datalink.SondeTracker()
-        self.dl_log = collections.deque(maxlen=400)   # recent aircraft and pager messages, in memory only
+        self.dl_log = collections.deque(maxlen=400)   # recent aircraft, pager and FT8 messages, in memory only
         self.clip = 0.0                          # share of samples hitting the converter's limits (overload)
         self.gtune = None                        # the gain finder, while it runs
         self.gmem = gainmem.GainMemory(cfg.path_for("gain_memory.json"))   # best gain remembered per frequency
@@ -317,6 +323,10 @@ class Engine(threading.Thread):
         self._gm_last_q = {}                     # when each entry was last re-tuned quietly (at most every 10 minutes)
         self._gm_internal = False
         self.sig = None                          # measured width and shape of the signal at the tuned frequency
+        self.nh = noisehelp.NoiseHelper()        # "Only hearing noise?": tips for the usual beginner causes of hiss
+        self.noise_tips = []
+        self._nh_region = None
+        self.direct_on = 0                       # direct sampling (0 off, 1 I, 2 Q) as last set
         self._sig_t = 0.0
         self.adsb_hist = collections.deque(maxlen=360)   # a picture of the sky every 10 s for the last hour (replay)
         self._hist_t = 0.0
@@ -468,6 +478,7 @@ class Engine(threading.Thread):
                                   and getattr(self.src, "tuner", "") != "unknown tuner"):    # an unrecognised tuner may be a newer V4-type dongle: never guess direct sampling
             if f < 24e6:
                 want = 2
+        self.direct_on = want
         try:
             self.src.set_direct(want)
         except sources.SourceError:
@@ -636,6 +647,12 @@ class Engine(threading.Thread):
             self._scan_cmd(c)
         elif cmd == "job":
             self._start_job(c.get("name"), c.get("params") or {})
+        elif cmd == "hline_stop":                  # finish the hydrogen line observation now, with what it has so far
+            if self.job == "hline" and self.hl:
+                self._hline_finish(early=True)
+        elif cmd == "hline_forget":
+            self.hl_ref = None
+            self.emit("hline_ref", ref=None)
         elif cmd == "sweep":
             self._start_sweep(c)
         elif cmd == "doppler":
@@ -777,7 +794,8 @@ class Engine(threading.Thread):
 
     # ------------------------------------------------------------------ job control
     def _tap_cmd(self, name, freq=None):
-        """Start or stop a decoder that rides on the listen job: ships (AIS), aircraft messages, pagers, balloons."""
+        """Start or stop a decoder that rides on the listen job: ships (AIS), aircraft messages, pagers, balloons, ham
+        digital modes (FT8, WSPR)."""
         self.tap_name = None
         self.ais = None
         if self.dl:
@@ -825,6 +843,27 @@ class Engine(threading.Thread):
             self._retune(f + 250e3)
             self.vfo = f
             self.dl = {"kind": "pager", "chans": [self._dl_chan(f, datalink.Pocsag(f))]}
+        elif name == "ft8":
+            self._to_listen()
+            band, dial = self._ft8_band(freq)
+            self.tap_name = "ft8"
+            self.set_mode_raw("usb", 3000)
+            self._retune(dial + 250e3)                # keep the dongle's centre spike well away from the signals
+            self.vfo = dial
+            # the decoder's channel is centred 1500 Hz above the dial, the middle of the FT8 audio range
+            self.dl = {"kind": "ft8", "band": band, "dial": dial,
+                       "chans": [self._dl_chan(dial + 1500.0, ft8.Ft8Tap(dial, band))]}
+        elif name == "wspr":
+            self._to_listen()
+            band, dial = self._ft8_band(freq, wspr)
+            self.tap_name = "wspr"
+            self.set_mode_raw("usb", 3000)
+            self._retune(dial + 250e3)
+            self.vfo = dial
+            lat, lon = self.cfg.get("lat"), self.cfg.get("lon")
+            tap = wspr.WsprTap(dial, band, lat=lat, lon=lon)
+            self.dl = {"kind": "wspr", "band": band, "dial": dial, "chans": [self._dl_chan(dial + 1500.0, tap)]}
+            self._wspr_prime(tap)
         elif name == "sonde":
             self._to_listen()
             fixed = float(freq) if freq else None
@@ -858,6 +897,34 @@ class Engine(threading.Thread):
             return own
         return list(datalink.ACARS_CHANNELS[regions.get(self.cfg.get("region"), self.cfg.get("country"))["acars"]])
 
+    def _ft8_band(self, freq, mod=ft8):
+        """A band name ("20m") or a dial frequency in Hz -> (band, dial) for a ham mode's module (ft8 or wspr).
+        Unknown values fall back to 20 m."""
+        if isinstance(freq, str) and freq in mod.BAND_DIAL:
+            return freq, mod.BAND_DIAL[freq]
+        try:
+            f = float(freq)
+        except (TypeError, ValueError, OverflowError):
+            return "20m", mod.BAND_DIAL["20m"]
+        for b, d in mod.BANDS:
+            if abs(d - f) < 5e3:
+                return b, d
+        return "20m", mod.BAND_DIAL["20m"]
+
+    def _wspr_prime(self, tap):
+        """Simulator only, and only when SIM_WSPR_PRIME is set (browser tests): decode the simulated beacons' last
+        slot straight away instead of waiting up to four minutes for a full live slot."""
+        if not (getattr(self.src, "sim", False) and os.environ.get("SIM_WSPR_PRIME") == "1"):
+            return
+        if abs(tap.dial - wspr.BAND_DIAL["20m"]) > 1:           # the simulator's beacons are on 20 m only
+            return
+        import sim
+        slot = math.floor(time.time() / wspr.SLOT_S) * wspr.SLOT_S - wspr.SLOT_S
+        if getattr(self, "_wspr_primed", None) == slot:          # restarting within the same slot: already decoded
+            return
+        self._wspr_primed = slot
+        tap.submit(slot, sim.WsprSim(tap.dial).slot_baseband(slot, noise=True))
+
     def _dl_chan(self, f, dec):
         return {"f": float(f), "dec": dec, "ch": None, "hits": 0, "t": time.monotonic()}
 
@@ -869,6 +936,11 @@ class Engine(threading.Thread):
         if self.dl:
             dl = self.dl
             d["chans"] = [{"f": c["f"], "hits": c["hits"]} for c in dl["chans"]]
+            if dl["kind"] in ("ft8", "wspr"):
+                dec = dl["chans"][0]["dec"]
+                d.update({"band": dl["band"], "dial": dl["dial"], "mode": dec.mode, "last": dec.last, "hf": dl["dial"] < 24e6,
+                          "hf_mode": self.cfg["hf_mode"], "v4": bool(getattr(self.src, "v4", False)),
+                          "sim": bool(getattr(self.src, "sim", False))})
             if dl["kind"] == "sonde":
                 d["fixed"] = dl["fixed"]
                 d["scanning"] = not dl["fixed"] and time.monotonic() > dl["lock"]
@@ -928,6 +1000,9 @@ class Engine(threading.Thread):
                 m["hit"] = self._watch_hit(" ".join(str(m.get(k, "")) for k in ("text", "flight", "reg", "addr")))
                 self.dl_log.append(m)
                 self.emit("dl_msg", **m)
+        if dl["kind"] in ("ft8", "wspr") and dl["chans"][0]["dec"].fresh:
+            dl["chans"][0]["dec"].fresh = False            # a slot has been decoded: refresh the slot summary
+            self.emit("tap_state", **self.tap_public())
         if dl["kind"] == "sonde" and (self.sondes.changed and time.time() - dl["pub"] > 1.0):
             self.sondes.changed = False
             dl["pub"] = time.time()
@@ -1011,6 +1086,29 @@ class Engine(threading.Thread):
             secs = r.close()
             self.emit("chan_rec", on=False, file=r.name, seconds=round(secs, 1))
             self.notice("Channel I/Q saved: %s (%d s). Find it in the Library." % (r.name, secs), "info")
+
+    def _noise_step(self, spec, off):
+        """Feed the "Only hearing noise?" helper once a second with what the listener has set and what the band shows."""
+        try:
+            cfg = self.cfg
+            rk = (cfg.get("region"), cfg.get("country"))
+            if self._nh_region != rk:
+                self._nh_region = rk
+                r = regions.get(*rk)
+                self._nh_fm = tuple(r["fm"])
+                self._nh_narrow = [(a, b) for a, b, _n, m in regions.band_extras(*rk) if m == "nfm"]
+            busy = bool(self.gtune or self.sched_audio is not None or self.doppler or self.air or self.rec or self.tap_name)   # a decoder tap (FT8, WSPR, AIS…) chose the tuning itself
+            st = {"job": self.job, "scanning": bool(self.scan), "busy": busy, "freq": self.vfo, "mode": self.mode,
+                  "bw": self.bw, "snr": self.snr, "floor": self.floor, "gate": self.gate, "squelch": self.squelch_db,
+                  "sq_mode": self.lab.get("sq_mode", "level"), "gain_auto": bool(cfg["gain_auto"]),
+                  "gain_db": self.gm_entry["gain"] if self.gm_entry else cfg["gain_db"],
+                  "direct": bool(getattr(self, "direct_on", 0)),
+                  "sim": bool(getattr(self.src, "sim", False)), "fixed": bool(getattr(self.src, "fixed", False)),
+                  "fm": self._nh_fm, "narrow": self._nh_narrow,
+                  "feats": noisehelp.features(spec, self.fs, off, self.mode, self.bw)}
+            self.noise_tips = self.nh.step(st, time.monotonic())
+        except Exception:                       # advice is never worth stopping the radio for
+            self.noise_tips = []
 
     def _measure_signal(self, spec, off):
         """Width and shape of whatever is at the tuned frequency, from the fine spectrum (for the signal identifier)."""
@@ -1176,6 +1274,9 @@ class Engine(threading.Thread):
             self._record_stop()
         if self.job == "adsb":
             self.adsb_demod = None
+        if self.job == "hline" and self.hl:
+            self.emit("hline", state="cancelled", kind=self.hl["kind"])
+            self._hline_restore()
         self.sweep = None
         self.health = None
         self.calib = None
@@ -1197,7 +1298,7 @@ class Engine(threading.Thread):
                 pass                                     # a different frequency, hop list or decoder: restart it
             else:
                 return
-        if name not in ("listen", "adsb", "ism", "health", "record", "calibrate"):
+        if name not in ("listen", "adsb", "ism", "health", "record", "calibrate", "hline"):
             raise ValueError("unknown job %r" % name)
         if self.air and not self._air_internal:
             self._air_stop()
@@ -1247,6 +1348,9 @@ class Engine(threading.Thread):
             self.job = "calibrate"
             self.calib = {"stations": stations, "i": 0, "results": []}
             self.fs = 2400000
+        elif name == "hline":
+            self._close_source()
+            self._hline_start(params)
 
     def _wanted(self):
         if self.job == "record" or self.sched_audio:
@@ -1287,6 +1391,8 @@ class Engine(threading.Thread):
                         if self.job == "adsb":
                             self.src.set_gain(None if False else self.cfg["adsb_gain_db"])
                             self.src.set_freq(1090e6)
+                        if self.job == "hline" and self.hl:
+                            self.src.set_gain(self.hl["gain"])
                         self._ensure_rx() if self.job == "listen" else None
                 try:
                     if self.job == "listen":
@@ -1301,6 +1407,8 @@ class Engine(threading.Thread):
                         self._step_record()
                     elif self.job == "calibrate":
                         self._step_calibrate()
+                    elif self.job == "hline":
+                        self._step_hline()
                 except sources.SourceError as e:
                     self._fail(str(e))
                     time.sleep(0.5)
@@ -1337,6 +1445,7 @@ class Engine(threading.Thread):
                   "afc": round(self.vfo - self._afc_base) if self._afc_base is not None and self.lab["afc"] else None,
                   "sam": {"lock": round(self.rx.sam.lock, 2), "off": round(self.rx.sam.offset_hz, 1)} if self.rx and self.rx.sam and self.mode == "am" else None,
                   "chrec": self.chrec.name if self.chrec else None, "udp": {"sent": self.udp.sent, "err": self.udp.err} if self.udp else None, "gtune": self.gtune["public"] if self.gtune else None, "ism": {"freq": self.ism["freq"], "freqs": self.ism.get("freqs") or [], "t0": self.ism["t0"], "n": self.ism.get("n", 0), "tool": "rtlamr" if self.ism.get("aux") is not None else "rtl_433"} if self.ism else None, "gmem": {"f": self.gm_entry["f"], "gain": self.gm_entry["gain"], "checked": self.gm_entry.get("checked")} if self.gm_entry else None, "sig": self.sig,
+                  "noise": self.noise_tips if self.job == "listen" else [],
                   "doppler": self.doppler, "clients": sum(1 for c in self.clients if not isinstance(c, AudioClient)), "captions": self.cap.public(),
                   "air": ({"freqs": self.air["freqs"], "phase": self.air["phase"], "adsb_s": self.air["adsb_s"],
                            "listen_s": self.air["listen_s"], "left": round(max(0, self.air["t"] + (self.air["adsb_s"] if self.air["phase"] == "adsb" else self.air["listen_s"]) - time.time()), 1)} if self.air else None)}
@@ -1408,7 +1517,8 @@ class Engine(threading.Thread):
         if self.morse_force is not None and abs(self.morse_force - self.vfo) > 25e3:
             self.morse_force = None                        # tuned away: the manual switch was for that channel only
         forced = self.morse_force is not None and self.mode != "wfm"
-        self.morse_on = bool(in_window and (forced or (self.cfg.get("morse", True) and morse_mod.relevant(self.vfo, self.mode))))
+        auto = self.cfg.get("morse", True) and getattr(self, "tap_name", None) not in ("ft8", "wspr") and morse_mod.relevant(self.vfo, self.mode)   # FT8/WSPR tones are not Morse
+        self.morse_on = bool(in_window and (forced or auto))
         if not self.morse_on:
             if self._morse_f is not None:
                 self.morse.reset()
@@ -1453,6 +1563,9 @@ class Engine(threading.Thread):
         if in_window and time.monotonic() - self._sig_t > 1.0:
             self._sig_t = time.monotonic()
             self.sig = self._measure_signal(spec, off)
+            self._noise_step(spec, off)
+        elif not in_window:
+            self.noise_tips = []
         # --- squelch gate with hysteresis and hang time
         now = time.monotonic()
         thr = self.squelch_db
@@ -2253,6 +2366,130 @@ class Engine(threading.Thread):
             row["ppm"] = round(dsp.pilot_to_ppm(pilot), 1)
         c["results"].append(row)
         c["i"] += 1
+
+    # ------------------------------------------------------------------ hydrogen line
+    HL_DWELL_S = 2.0                     # time on each side of the frequency switch
+
+    def _hline_start(self, p):
+        """Observe the 21 cm line: long FFT averages near 1420.4 MHz with a reference for the baseline."""
+        def num(k, d, lo, hi):
+            try:
+                v = float(p.get(k))
+            except (TypeError, ValueError):
+                v = d
+            return min(hi, max(lo, v if math.isfinite(v) else d))
+        kind = "ref" if p.get("kind") == "ref" else "measure"
+        method = p.get("method") if p.get("method") in hline_mod.METHODS else "switch"
+        if kind == "ref":
+            method = "none"                              # a reference is the plain average wherever the antenna points
+        fs = 2400000
+        f0 = hline_mod.REST_HZ
+        if method == "ref" and not (self.hl_ref and self.hl_ref["fs"] == fs and abs(self.hl_ref["center"] - f0) < 1.0):
+            self.notice("There is no reference spectrum yet. Point the antenna at empty sky and take a reference first, "
+                        "or use frequency switching.", "warn")
+            self.job = "listen"
+            self.fs = int(self.cfg["sample_rate"])
+            self.emit("hline", state="cancelled", kind=kind)
+            return
+        g = p.get("gain")
+        gain = float(self.cfg["gain_db"]) if g in (None, "", "auto") else num("gain", 40.0, 0.0, 49.6)
+        az, el = None, None
+        if p.get("az") not in (None, "") and p.get("el") not in (None, ""):
+            az, el = num("az", 0.0, 0.0, 360.0) % 360.0, num("el", 45.0, -5.0, 90.0)
+        back = (self.vfo, self.center)
+        self.job = "hline"
+        self.fs = fs
+        self.center = f0
+        self.vfo = f0
+        self.hl = {"back": back, "kind": kind, "method": method, "dur": num("dur", 60.0, 5.0, 3600.0), "gain": gain, "f0": f0,
+                   "off": num("offset", 2.5e6, 1.5e6, 5e6), "az": az, "el": el, "level": p.get("level", True) is not False,
+                   "acc": hline_mod.Accumulator(fs), "t0": None, "run_s": 0.0, "phase": "sig", "switch_t": 0.0, "emit_t": 0.0,
+                   "tick": 0, "t_start": time.time()}
+        self.emit("hline", state="starting", kind=kind, method=method, dur=self.hl["dur"], progress=0.0, elapsed=0.0)
+
+    def _hline_point(self):
+        h, cfg = self.hl, self.cfg
+        lat, lon = float(cfg.get("lat") or 0.0), float(cfg.get("lon") or 0.0)
+        if h["az"] is None or (lat == 0.0 and lon == 0.0):
+            return None
+        return hline_mod.pointing(h["az"], h["el"], lat, lon, h["t_start"] + h["run_s"] / 2.0)
+
+    def _hline_result(self, state):
+        h = self.hl
+        acc = h["acc"]
+        base = {"state": state, "kind": h["kind"], "method": h["method"], "progress": round(min(1.0, h["run_s"] / h["dur"]), 4),
+                "elapsed": round(h["run_s"], 1), "dur": h["dur"], "gain": h["gain"], "n_sig": acc.n["sig"], "n_ref": acc.n["ref"]}
+        sig = acc.mean("sig")
+        ref = acc.mean("ref") if h["method"] == "switch" else (self.hl_ref["p"] if h["method"] == "ref" and self.hl_ref else None)
+        if sig is None or (h["method"] == "switch" and ref is None):
+            return base
+        pt = self._hline_point()
+        a = hline_mod.analyse(sig, ref, h["f0"], self.fs, pt["v_corr"] if pt else 0.0, h["level"])
+        med = float(np.median(hline_mod.db(sig)))
+        r = lambda arr, d: [round(float(x), d) for x in arr]
+        base.update({"f0": h["f0"], "fs": self.fs, "f_lo": a["f_lo"], "df": a["df"], "v_corr": pt["v_corr"] if pt else 0.0,
+                     "frame": "lsr" if pt else "topo", "pointing": pt, "line": r(a["line"], 3), "sig_db": r(hline_mod.db(sig) - med, 3),
+                     "ref_db": r(hline_mod.db(ref) - med, 3) if ref is not None else None, "stats": a["stats"], "t": round(time.time())})
+        return base
+
+    def _step_hline(self):
+        h = self.hl
+        if h is None:
+            self._fallback_to_listen()
+            return
+        now = time.monotonic()
+        if h["t0"] is None:
+            h["t0"] = h["switch_t"] = h["emit_t"] = now
+            if h["method"] == "switch" and getattr(self.src, "fixed", False):
+                h["method"] = "none"                     # a recording cannot be retuned: show the plain average instead
+        if h["method"] == "switch" and now - h["switch_t"] >= self.HL_DWELL_S and not getattr(self.src, "fixed", False):
+            h["phase"] = "ref" if h["phase"] == "sig" else "sig"
+            h["switch_t"] = now
+            self._retune(h["f0"] + (h["off"] if h["phase"] == "ref" else 0.0), settle=max(0.05, float(self.cfg["settle_s"])))
+            self.vfo = h["f0"]
+            if self.src is None:                         # the retune failed and closed the radio: it reopens next time round
+                return
+        n = self.fs // 20
+        iq = self._read_iq(n)
+        if time.monotonic() < self.discard_until:
+            return
+        t_proc = time.perf_counter()
+        h["acc"].feed(iq, h["phase"])
+        h["run_s"] += n / float(self.fs)
+        h["tick"] += 1
+        if h["tick"] % 4 == 0:                          # keep the Lab's waterfall moving, at 5 frames a second
+            spec = self.sa.compute(iq)
+            k = len(spec) // 1024
+            s1024 = spec if k == 1 else spec.reshape(1024, k).mean(axis=1)
+            self.floor = dsp.noise_floor_db(spec)
+            self.broadcast(struct.pack(">BdIhh", 1, self.center, self.fs, int(self.floor * 10), 0) + q_db(s1024).tobytes())
+        ms = (time.perf_counter() - t_proc) * 1000.0
+        self.perf["ms"] = 0.9 * self.perf["ms"] + 0.1 * ms
+        self.perf["load"] = 0.9 * self.perf["load"] + 0.1 * (100.0 * ms / (n / float(self.fs) * 1000.0))
+        if h["run_s"] >= h["dur"]:
+            self._hline_finish()
+        elif now - h["emit_t"] >= 1.0:
+            h["emit_t"] = now
+            self.emit("hline", **self._hline_result("running"))
+
+    def _hline_finish(self, early=False):
+        h = self.hl
+        res = self._hline_result("done")
+        res["early"] = early
+        if h["kind"] == "ref" and h["acc"].n["sig"]:
+            self.hl_ref = {"p": h["acc"].mean("sig"), "fs": self.fs, "center": h["f0"], "t": time.time(), "n": h["acc"].n["sig"]}
+            self.emit("hline_ref", ref={"t": round(self.hl_ref["t"]), "n": self.hl_ref["n"]})
+        self.emit("hline", **res)
+        self._hline_restore()
+        self.job = "listen"
+        self.emit("job", name="listen")
+
+    def _hline_restore(self):
+        """Back to the frequency that was tuned before the observation, with the radio reopened at the listening gain."""
+        self.vfo, self.center = self.hl["back"]
+        self.hl = None
+        self.fs = int(self.cfg["sample_rate"])
+        self._close_source()
 
     def _calib_finish(self):
         rows = self.calib["results"]

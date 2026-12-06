@@ -38,6 +38,7 @@
       <aside class="scn-rail card kx-static" aria-label="Channel lists">
         <div class="scn-rail-h"><h3>Lists</h3><button class="btn small ghost" data-act="sc-new" type="button">New list</button></div>
         <div class="scn-lists" id="sc-lists" data-stagger role="listbox" aria-label="Choose a list"></div>
+        <div class="scn-rail-f"><button class="btn small ghost" data-act="sc-import" type="button">${icon('file')}<span>Import from CSV</span></button></div>
       </aside>
       <div class="scn-main">
         <section class="scn-console glass kx-static" id="sc-now" aria-live="polite">
@@ -207,12 +208,13 @@
     const b = bankById(Sc.bankId);
     if (!b) { el.innerHTML = ''; return; }
     let h = '';
-    if (b.builtin) h = '<p class="scn-edit-p">"' + esc(shortName(b.name)) + '" is built in, so it can\'t be changed. Make a copy to edit it.</p><div class="row tight"><button class="btn" data-act="sc-copy" type="button">Copy this list</button></div>';
+    const imp = '<button class="btn" data-act="sc-import" type="button">Import from CSV</button>';
+    if (b.builtin) h = '<p class="scn-edit-p">"' + esc(shortName(b.name)) + '" is built in, so it can\'t be changed. Make a copy to edit it, or start a list from a CSV file.</p><div class="row tight"><button class="btn" data-act="sc-copy" type="button">Copy this list</button>' + imp + '</div>';
     else {
       h = '<label class="field">List name<input type="text" id="ed-name" value="' + esc(b.name) + '" maxlength="60"></label>' +
         '<div class="scn-add"><label class="field">Frequency (MHz)<input type="text" id="ed-f" inputmode="decimal" placeholder="148.5"></label><label class="field">Name<input type="text" id="ed-l" placeholder="Optional" maxlength="40"></label><label class="field">Type<select id="ed-m"><option value="nfm">Two-way FM</option><option value="am">AM (aircraft)</option><option value="wfm">FM radio</option></select></label><button class="btn primary" data-act="sc-addch" type="button">Add</button></div>' +
         ((b.channels || []).length ? '<table class="scn-tbl"><tbody>' + b.channels.map((c, i) => '<tr><td class="mono">' + RS.fmt(c.f, c.mode) + '</td><td>' + esc(c.label || '') + '</td><td class="muted">' + ((RS.MODES[c.mode] || {}).name || '') + '</td><td class="end"><button class="btn small ghost danger" data-act="sc-delch" data-i="' + i + '" type="button">Remove</button></td></tr>').join('') + '</tbody></table>' : '') +
-        '<div class="row tight" style="margin-top:12px"><button class="btn small danger ghost" data-act="sc-delbank" type="button">Delete this list</button></div>';
+        '<div class="row tight scn-edit-foot">' + imp.replace('class="btn"', 'class="btn small"') + '<button class="btn small danger ghost" data-act="sc-delbank" type="button">Delete this list</button></div>';
     }
     if (el._h !== h) { el._h = h; el.innerHTML = h; }
     set($('#sc-edit').querySelector('summary'), b.builtin ? 'Edit a copy of this list' : 'Edit this list');
@@ -256,4 +258,107 @@
     saveBank(Object.assign({}, b, { channels: (b.channels || []).concat([{ f: Math.round(f), label: $('#ed-l').value, mode: mode, bw: mode === 'am' ? 12000 : 12500 }]) }));
   };
   RS.act['sc-delch'] = btn => { const b = bankById(Sc.bankId), ch = (b.channels || []).slice(); ch.splice(parseInt(btn.dataset.i), 1); saveBank(Object.assign({}, b, { channels: ch })); };
+
+  // ---------------------------------------------------------------- importing a CSV file (read and checked here; only channels are sent)
+  // A dialog: pick or drop a file, see what will be added and what was skipped and why, choose a new or an existing list,
+  // then confirm. The server checks every channel again when the list is saved.
+  const MAXCH = 20000;
+  const mine = () => RS.banks.filter(b => !b.builtin);
+  const imp = { file: '', text: '', res: null, to: 'new', bank: '', busy: false };
+  function impTarget() { return imp.to === 'old' ? bankById(imp.bank) : null; }
+  function impParse() {
+    const t = impTarget();
+    imp.res = RS.rrcsv.parse(imp.text, t ? { existing: (t.channels || []).map(c => c.f), room: MAXCH - count(t) } : {});
+  }
+  function impFrame() {
+    const L = RS.rrcsv.LIMITS;
+    return '<h2>Import channels from a CSV file</h2>' +
+      '<p class="sub ri-lede">Works with RadioReference frequency exports and most scanner-software CSV files. The file is read in this browser; only the channels are saved.</p>' +
+      '<label class="ri-drop" id="ri-drop"><input type="file" id="ri-file" class="sr-only" accept=".csv,text/csv,.txt,text/plain" aria-describedby="ri-drop-h">' +
+      icon('file') + '<span class="ri-drop-t" id="ri-drop-t">Choose a CSV file</span><span class="ri-drop-h" id="ri-drop-h">or drop it here &middot; up to ' + (L.bytes >> 20) + ' MB</span></label>' +
+      '<div id="ri-out" aria-live="polite"></div>' +
+      '<div class="row ri-act"><button class="btn" data-act="closeModal" type="button">Cancel</button><button class="btn primary" data-act="ri-go" id="ri-go" type="button" disabled>Add channels</button></div>';
+  }
+  function impError(msg) {
+    imp.res = null;
+    $('#ri-out').innerHTML = '<p class="ri-err" role="alert">' + esc(msg) + '</p>';
+    const go = $('#ri-go'); if (go) { go.disabled = true; set(go, 'Add channels'); }
+  }
+  function impDraw() {
+    const out = $('#ri-out'), r = imp.res; if (!out || !r) return;
+    if (r.error) return impError(r.error);
+    const n = r.channels.length, own = mine();
+    const cols = ['freq', 'name', 'desc', 'mode'].filter(k => r.columns[k]).map(k => r.columns[k]);
+    const first = r.channels.slice(0, 8);
+    let h = '<div class="ri-sum">' +
+      '<div class="ri-n ok"><b>' + n + '</b><span>channel' + (n === 1 ? '' : 's') + ' to add</span></div>' +
+      '<div class="ri-n' + (r.skipped.length ? ' warn' : '') + '"><b>' + r.skipped.length + '</b><span>skipped</span></div>' +
+      '<div class="ri-n"><b>' + r.merged + '</b><span>duplicate' + (r.merged === 1 ? '' : 's') + ' merged</span></div></div>' +
+      '<p class="ri-meta">' + esc(imp.file) + ' &middot; ' + r.rows + ' row' + (r.rows === 1 ? '' : 's') + (cols.length ? ' &middot; columns used: ' + esc(cols.join(', ')) : '') + '</p>';
+    if (r.truncated) h += '<p class="ri-warn">Only the first ' + RS.rrcsv.LIMITS.rows + ' rows were read.</p>';
+    if (n) h += '<div class="ri-prev" role="region" tabindex="0" aria-labelledby="ri-cap"><table class="scn-tbl"><caption id="ri-cap">' + (n > first.length ? 'First ' + first.length + ' of ' + n : 'All ' + n) + '</caption>' +
+      '<thead><tr><th scope="col">Frequency</th><th scope="col">Name</th><th scope="col">Type</th></tr></thead><tbody>' +
+      first.map(c => '<tr><td class="mono">' + esc(RS.fmt(c.f, c.mode)) + '</td><td>' + esc(c.label || '-') + '</td><td>' + esc((RS.MODES[c.mode] || {}).name || c.mode) + '</td></tr>').join('') + '</tbody></table></div>';
+    if (r.skipped.length) {
+      const S = r.skipped.slice(0, 200);
+      h += '<details class="ri-skip"' + (n ? '' : ' open') + '><summary>Skipped rows and why (' + r.skipped.length + ')</summary><ul>' +
+        S.map(x => '<li><span class="ri-row">Row ' + x.row + '</span><span class="ri-lab">' + esc(x.label || '-') + '</span><span class="ri-why">' + esc(x.reason) + '</span></li>').join('') +
+        (r.skipped.length > S.length ? '<li class="ri-more">and ' + (r.skipped.length - S.length) + ' more</li>' : '') + '</ul></details>';
+    }
+    h += '<fieldset class="ri-to"><legend>Add them to</legend>' +
+      '<div class="ri-opt"><label class="check"><input type="radio" name="ri-to" value="new"' + (imp.to === 'new' ? ' checked' : '') + '><span>A new list</span></label>' +
+      '<label class="field ri-sub"><span class="sr-only">Name of the new list</span><input type="text" id="ri-name" maxlength="60" value="' + esc(imp.name) + '"' + (imp.to === 'new' ? '' : ' disabled') + '></label></div>' +
+      '<div class="ri-opt"><label class="check"><input type="radio" name="ri-to" value="old"' + (imp.to === 'old' ? ' checked' : '') + (own.length ? '' : ' disabled') + '><span>One of my lists' + (own.length ? '' : ' (you have none yet)') + '</span></label>' +
+      (own.length ? '<label class="field ri-sub"><span class="sr-only">Which list</span><select id="ri-bank"' + (imp.to === 'old' ? '' : ' disabled') + '>' +
+        own.map(b => '<option value="' + esc(b.id) + '"' + (b.id === imp.bank ? ' selected' : '') + '>' + esc(shortName(b.name)) + ' (' + count(b) + ')</option>').join('') + '</select></label>' : '') + '</div>' +
+      '</fieldset>';
+    out.innerHTML = h;
+    const go = $('#ri-go');
+    go.disabled = !n || imp.busy;
+    set(go, n ? 'Add ' + n + ' channel' + (n === 1 ? '' : 's') : 'Nothing to add');
+    out.querySelectorAll('input[name="ri-to"]').forEach(x => { x.onchange = () => { imp.to = x.value; impParse(); impDraw(); const f = out.querySelector('input[name="ri-to"]:checked'); if (f) f.focus(); }; });
+    const nm = $('#ri-name'); if (nm) nm.oninput = () => { imp.name = nm.value; };
+    const sel = $('#ri-bank'); if (sel) sel.onchange = () => { imp.bank = sel.value; impParse(); impDraw(); $('#ri-bank').focus(); };
+  }
+  async function impFile(f) {
+    if (!f) return;
+    const L = RS.rrcsv.LIMITS;
+    set($('#ri-drop-t'), f.name || 'File');
+    imp.file = String(f.name || 'file').slice(0, 120);
+    if (f.size > L.bytes) return impError('This file is ' + (f.size / 1048576).toFixed(1) + ' MB. Files up to ' + (L.bytes >> 20) + ' MB can be imported; export fewer channels at a time.');
+    if (!/\.(csv|txt|tsv)$/i.test(f.name || '') && !/^text\//.test(f.type || '')) return impError('Choose a .csv file (a spreadsheet saved as CSV).');
+    try { imp.text = await f.text(); } catch (e) { return impError('The file could not be read.'); }
+    imp.name = RS.rrcsv.listName(f.name);
+    impParse(); impDraw();
+  }
+  RS.act['sc-import'] = () => {
+    const cur = bankById(Sc.bankId);
+    Object.assign(imp, { file: '', text: '', res: null, busy: false, name: '', to: cur && !cur.builtin ? 'old' : 'new', bank: cur && !cur.builtin ? cur.id : (mine()[0] || {}).id || '' });
+    const m = RS.modal(impFrame()); if (!m) return;
+    m.classList.add('ri-modal');
+    const inp = m.querySelector('#ri-file'), drop = m.querySelector('#ri-drop');
+    inp.onchange = () => impFile(inp.files && inp.files[0]);
+    drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+    drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); impFile(e.dataTransfer && e.dataTransfer.files[0]); });
+  };
+  RS.act['ri-go'] = async btn => {
+    const r = imp.res; if (!r || !r.channels.length || imp.busy) return;
+    const chans = r.channels.map(c => ({ f: c.f, label: c.label, mode: c.mode, bw: c.bw }));
+    let body;
+    if (imp.to === 'old') {
+      const t = bankById(imp.bank); if (!t || t.builtin) return impError('Choose one of your lists.');
+      body = Object.assign({}, t, { channels: (t.channels || []).concat(chans) });
+    } else {
+      const name = String(imp.name || '').trim() || RS.rrcsv.listName(imp.file);
+      body = { id: 'my_' + Date.now().toString(36), name: name, note: 'Imported from ' + imp.file.slice(0, 80) + '.', thr: 8, hang: 3, channels: chans, ranges: [] };
+    }
+    imp.busy = true; btn.disabled = true; set(btn, 'Adding…');
+    const res = await saveBank(body);
+    imp.busy = false;
+    if (!res || !res.bank) { impDraw(); return; }
+    Sc.bankId = res.bank.id; RS.store.set('scanbank', Sc.bankId);
+    RS.closeModal(); Sc.lists();
+    RS.toast('Added ' + chans.length + ' channel' + (chans.length === 1 ? '' : 's') + ' to "' + shortName(res.bank.name) + '".');
+  };
 })();

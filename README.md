@@ -11,16 +11,16 @@ with ten distinct looks. Channel lists, band plans and units follow the country 
 
 | | |
 |---|---|
-| **Radio** | FM with stereo, RDS station names and song text, cover art and a list of songs heard; AM, air band, marine, PMR and shortwave; your saved stations one tap away. |
+| **Radio** | FM with stereo, RDS station names and song text, cover art and a list of songs heard; AM, air band, marine, PMR and shortwave; your saved stations one tap away; tips with a one-click fix when you only hear noise. |
 | **Planes** | Aircraft (ADS-B) on a live map with their registration, type, operator, photo and route, the airport and terminal at each end, how far along the flight is and when it lands. |
 | **Ships** | Vessels nearby from their AIS beacons. |
 | **Space** | Satellite passes with where to point the antenna, automatic recording, and weather pictures from Meteor satellites and SSTV pictures from the space station. |
-| **Scanner** | Steps through lists of channels and stops when someone talks. Lists for your country are built in; make your own. |
+| **Scanner** | Steps through lists of channels and stops when someone talks. Lists for your country are built in; make your own, or import one from a RadioReference (or other scanner) CSV file. |
 | **Sensors** | Weather stations, thermometers, energy monitors and more near you (rtl_433), with history, and an optional link to Home Assistant over MQTT. |
-| **Messages** | Pager messages and aircraft messages (ACARS), shown on the page only. |
+| **Messages** | Pager messages and aircraft messages (ACARS), shown on the page only; FT8 messages and WSPR beacon reports from the amateur bands, with the stations heard and how far away they are. |
 | **Ham** | Amateur bands, APRS and signal reports. |
 | **Captions** | Spoken channels written down as they are said. |
-| **Lab** | A full receiver console on one screen: tuning by digit, every demodulator, noise and audio setting, a frequency counter to a hundredth of a hertz, I/Q scope, audio analyser, spectrum integrator, signal logger and level calibration. |
+| **Lab** | A full receiver console on one screen: tuning by digit, every demodulator, noise and audio setting, a frequency counter to a hundredth of a hertz, I/Q scope, audio analyser, spectrum integrator, a hydrogen line tool for seeing the Milky Way with a small dish, signal logger and level calibration. |
 | **Library** | Recordings, pictures and transcripts, with a player. |
 
 <table>
@@ -133,5 +133,11 @@ the RTL-SDR drivers, rtl_433, multimon-ng, ffmpeg, meteor_demod and meteor_decod
 optional `sstv` package. Bundled in the page: GSAP 3.15.1 by GreenSock (GSAP Standard "no charge" licence) and Lenis
 1.3.27 by darkroom.engineering (MIT). Bundled fonts are under the SIL Open Font License, with licence files alongside:
 Atkinson Hyperlegible, B612 Mono, Bricolage Grotesque, Geist Mono, Instrument Sans, Instrument Serif, Inter, JetBrains
-Mono, Jura and Poiret One. Data: OurAirports (public domain), OpenStreetMap (© OpenStreetMap contributors, ODbL),
+Mono, Jura and Poiret One. FT8 encoding and decoding (`ft8.py`) is written in Python, with
+its LDPC tables, Costas array and Gray map, and the message packing and decoding steps it follows, ported from ft8_lib
+by Kārlis Goba (MIT licence; the notice is kept in `ft8.py`). WSPR encoding and decoding (`wspr.py`) is
+written in Python from the WSPR protocol; its 162-bit sync vector is protocol data taken from WSJT-X `wsprd` by Joe
+Taylor, K1JT, and Steven Franke, K9AN (GPL v3; data only, no code), and its call hash is Bob Jenkins' lookup3
+`hashlittle()` (public domain), as the protocol specifies; its sequential decoder is the Fano algorithm (R. M. Fano,
+1963), written from the textbook description with the branch metric computed from the soft bits. Data: OurAirports (public domain), OpenStreetMap (© OpenStreetMap contributors, ODbL),
 aircraft and route data from adsbdb, adsb.lol, adsb.im and hexdb.io, orbit data from CelesTrak and SatNOGS.

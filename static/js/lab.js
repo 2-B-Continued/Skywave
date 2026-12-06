@@ -90,7 +90,8 @@
     ],
     dock: [
       ['aud', 'Audio analyser', ['audio-analyser']],
-      ['int', 'Integrator', ['spectrum-integrator', 'hydrogen-line-preset']],
+      ['hyd', 'Hydrogen', ['hydrogen-line', 'where-the-milky-way-is-now', 'what-you-need']],
+      ['int', 'Integrator', ['spectrum-integrator']],
       ['log', 'Signal logger', ['signal-logger']],
       ['tones', 'Tone tables', ['ctcss-tones', 'dcs-codes']],
       ['cal', 'Calibrate and export', ['calibrate-from-a-known-carrier', 'channel-i-q-recorder', 'export']],

@@ -14,8 +14,13 @@ import adsb
 import afsk
 import ais
 import datalink
+import ft8
+import wspr
 
 AUDIO_FS = 48000
+HI_REST_HZ = 1420405751.768
+HI_CLOUDS = ((-4.0, 11.0, 1.0), (32.0, 14.0, 0.55), (-52.0, 18.0, 0.3))   # (velocity km/s, spread km/s, strength)
+HI_LEVEL = 0.15                    # power at the strongest point, as a share of the noise
 
 
 class _Speechish:
@@ -265,6 +270,135 @@ class SondeSim(Station):
         return take
 
 
+class Ft8Sim(Station):
+    """A busy little FT8 band: a few stations calling CQ and one full contact, timed to the real UTC 15 s slots.
+    The signals are made at 4 kHz around 1500 Hz above the dial and carried up to 48 kHz complex audio (upper
+    sideband); levels are set against the simulator's noise so the decoder sees realistic SNRs."""
+
+    NOISE_2500 = 2 * 0.006 ** 2 * 2500 / 2.4e6          # the simulator's noise power in 2500 Hz (gain 30 dB)
+    # (slot pattern, audio Hz, SNR dB, messages taking turns)
+    SCRIPT = (
+        ("even", 1200, -9, ("CQ K1ABC FN42", "W9XYZ K1ABC -11", "W9XYZ K1ABC RR73")),
+        ("odd", 840, -14, ("K1ABC W9XYZ EN37", "K1ABC W9XYZ R-09", "K1ABC W9XYZ 73")),
+        ("even", 1730, 2, ("CQ G4ABC IO91",)),
+        ("odd", 2210, -17, ("CQ DX JA1XYZ PM95",)),
+        ("even", 560, -12, ("CQ PJ4/K1ABC", "VK2DEF PJ4/K1ABC -05")),
+        ("odd", 2480, -5, ("CQ VK2DEF QF56", "PJ4/K1ABC VK2DEF RR73")),
+    )
+
+    def __init__(self, dial=14.074e6, **kw):
+        super().__init__(dial, "usb", "Sim FT8", level=1.0, dev=1, **kw)
+        self.rng = random.Random(kw.get("seed", 0))
+        self.n = 0                 # 48 kHz samples sent
+        self.t0 = None             # wall-clock time of sample 0
+        self.slot = None
+        self.buf = None
+        self.ph = 0.0
+
+    def _make(self, slot):
+        k = int(round(slot / ft8.SLOT_S))
+        fs = ft8.Ft8Tap.FS
+        x = np.zeros(int(ft8.SLOT_S * fs), dtype=np.complex128)
+        for which, f, snr, msgs in self.SCRIPT:
+            if (k % 2 == 0) != (which == "even"):
+                continue
+            text = msgs[(k // 2) % len(msgs)]
+            amp = math.sqrt(self.NOISE_2500 * 10 ** ((snr + self.rng.uniform(-2, 2)) / 10.0))
+            w = ft8.synth(ft8.encode(ft8.pack(text)), fs, f - 1500.0 + self.rng.uniform(-3, 3), amp,
+                          phase=self.rng.uniform(0, 6.28))
+            i = int((ft8.START_S + self.rng.uniform(-0.2, 0.4)) * fs)
+            m = min(len(w), len(x) - i)
+            x[i:i + m] += w[:m]
+        return x
+
+    def active(self, t):
+        return True
+
+    def audio(self, n48):
+        now = time.time()
+        if self.t0 is None or abs(self.t0 + self.n / AUDIO_FS - now) > 0.5:
+            self.t0 = now - self.n / AUDIO_FS
+        t = self.t0 + (self.n + np.arange(n48)) / AUDIO_FS
+        out = np.zeros(n48, dtype=np.complex128)
+        slots = np.floor(t / ft8.SLOT_S) * ft8.SLOT_S
+        for s in np.unique(slots):
+            if s != self.slot:
+                self.slot, self.buf = s, self._make(s)
+            sel = slots == s
+            pos = (t[sel] - s) * ft8.Ft8Tap.FS
+            out[sel] = np.interp(pos, np.arange(len(self.buf)), self.buf.real, right=0) + \
+                1j * np.interp(pos, np.arange(len(self.buf)), self.buf.imag, right=0)
+        ph = self.ph + 2 * np.pi * 1500.0 * np.arange(n48) / AUDIO_FS
+        self.ph = float((self.ph + 2 * np.pi * 1500.0 * n48 / AUDIO_FS) % (2 * np.pi))
+        self.n += n48
+        return out * np.exp(1j * ph)
+
+
+class WsprSim(Station):
+    """A few WSPR beacons, timed to the real even-minute UTC slots. Like Ft8Sim, the signals are made at low rate
+    around 1500 Hz above the dial (375 Hz here) and carried up to 48 kHz complex audio."""
+
+    NOISE_2500 = Ft8Sim.NOISE_2500
+    # (message or messages taking turns, offset from 1500 Hz, SNR dB, drift Hz)
+    SCRIPT = (
+        (("K1ABC FN42 37",), -62, -14, 0.0),
+        (("VK2DEF QF56 30",), -21, -23, 1.0),
+        (("G4ABC IO91 23",), 18, -6, 0.0),
+        (("JA1XYZ PM95 33",), 47, -19, -1.0),
+        (("PJ4/K1ABC 37", "<PJ4/K1ABC> FK52UD 37"), 76, -11, 0.0),
+    )
+
+    def __init__(self, dial=14.0956e6, **kw):
+        super().__init__(dial, "usb", "Sim WSPR", level=1.0, dev=1, **kw)
+        self.seed = kw.get("seed", 0)
+        self.n = 0
+        self.t0 = None
+        self.slot = None
+        self.buf = None
+        self.ph = 0.0
+
+    def slot_baseband(self, slot, noise=False):
+        """The 2-minute slot starting at `slot` as 375 Hz complex baseband centred 1500 Hz above the dial."""
+        k = int(round(slot / wspr.SLOT_S))
+        rng = random.Random(self.seed * 100003 + k)
+        fs = wspr.WsprTap.FS
+        x = np.zeros(int(wspr.SLOT_S * fs), dtype=np.complex128)
+        for msgs, f, snr, drift in self.SCRIPT:
+            text = msgs[k % len(msgs)]
+            amp = math.sqrt(self.NOISE_2500 * 10 ** ((snr + rng.uniform(-2, 2)) / 10.0))
+            w = wspr.synth(wspr.encode(wspr.pack(text)), fs, f + rng.uniform(-1, 1), amp, drift, rng.uniform(0, 6.28))
+            i = int((wspr.START_S + rng.uniform(-0.3, 0.6)) * fs)
+            m = min(len(w), len(x) - i)
+            x[i:i + m] += w[:m]
+        if noise:
+            g = np.random.default_rng(k)
+            x += (g.standard_normal(len(x)) + 1j * g.standard_normal(len(x))) * math.sqrt(self.NOISE_2500 * fs / 2500.0 / 2)
+        return x
+
+    def active(self, t):
+        return True
+
+    def audio(self, n48):
+        now = time.time()
+        if self.t0 is None or abs(self.t0 + self.n / AUDIO_FS - now) > 0.5:
+            self.t0 = now - self.n / AUDIO_FS
+        t = self.t0 + (self.n + np.arange(n48)) / AUDIO_FS
+        out = np.zeros(n48, dtype=np.complex128)
+        slots = np.floor(t / wspr.SLOT_S) * wspr.SLOT_S
+        fs = wspr.WsprTap.FS
+        for s in np.unique(slots):
+            if s != self.slot:
+                self.slot, self.buf = s, self.slot_baseband(s)
+            sel = slots == s
+            pos = (t[sel] - s) * fs
+            grid = np.arange(len(self.buf))
+            out[sel] = np.interp(pos, grid, self.buf.real, right=0) + 1j * np.interp(pos, grid, self.buf.imag, right=0)
+        ph = self.ph + 2 * np.pi * 1500.0 * np.arange(n48) / AUDIO_FS
+        self.ph = float((self.ph + 2 * np.pi * 1500.0 * n48 / AUDIO_FS) % (2 * np.pi))
+        self.n += n48
+        return out * np.exp(1j * ph)
+
+
 def default_stations(lat=0.0, lon=0.0, region="intl", country=""):
     """Practice signals for the region: FM inside its band, AM on its raster, its walkie-talkies and APRS frequency."""
     import regions
@@ -307,6 +441,8 @@ def default_stations(lat=0.0, lon=0.0, region="intl", country=""):
         AcarsSim(131.55e6, seed=24),
         PagerSim(148.6375e6, seed=25),
         SondeSim(401.5e6, lat, lon, seed=26),
+        Ft8Sim(ft8.BAND_DIAL["20m"], seed=27),
+        WsprSim(wspr.BAND_DIAL["20m"], seed=28),
     ]
 
 
@@ -418,6 +554,18 @@ class SimSource:
         self._ov = ov[n:].copy()
         return ov[:n] * gscale
 
+    def _hydrogen(self, n):
+        """Noise shaped like the Milky Way's 21 cm line: a few Doppler-broadened clouds, about 15 % above the noise at the top."""
+        f = np.fft.fftfreq(n, 1.0 / self.fs) + self.freq
+        v = 299792.458 * (HI_REST_HZ - f) / HI_REST_HZ
+        shape = np.zeros(n)
+        for v0, w, a in HI_CLOUDS:
+            shape += a * np.exp(-0.5 * ((v - v0) / w) ** 2)
+        if shape.max() < 1e-4:
+            return 0.0
+        w = self.rng.standard_normal(n) + 1j * self.rng.standard_normal(n)
+        return np.fft.ifft(np.fft.fft(w) * np.sqrt(HI_LEVEL * shape)) * 0.006
+
     def read_samples(self, n):
         """n complex samples as raw uint8 bytes (2n bytes), paced in real time."""
         due = self.t0 + (self.nsent + n) / self.fs
@@ -444,6 +592,11 @@ class SimSource:
             a = st.audio(n48)
             if not act:
                 continue
+            if st.kind == "usb":                         # complex audio already: shift it up to the station
+                xs = np.arange(n) / (fs / AUDIO_FS)
+                m = np.interp(xs, np.arange(n48), a.real) + 1j * np.interp(xs, np.arange(n48), a.imag)
+                sig += st.level * m * np.exp(1j * (2 * np.pi * f_off * tt))
+                continue
             m = np.interp(np.arange(n) / (fs / AUDIO_FS), np.arange(n48), a) if n48 > 1 else np.zeros(n)
             if st.kind == "am":
                 sig += st.level * (1 + 0.8 * m) * np.exp(1j * (2 * np.pi * f_off * tt))
@@ -453,6 +606,8 @@ class SimSource:
                 sig += st.level * np.exp(1j * ph)
         if fs == 2_000_000 and abs(1090e6 - self.freq) < 200e3:
             sig += self._adsb_overlay(n, 1.0)
+        if abs(HI_REST_HZ - self.freq) < fs:
+            sig += self._hydrogen(n)
         sig *= gscale
         noise = (self.rng.standard_normal(n) + 1j * self.rng.standard_normal(n)) * (0.006 * gscale)
         iq = sig + noise + (0.03 + 0.02j)

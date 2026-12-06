@@ -1,5 +1,7 @@
 """banks.py - scanner banks (frequency lists) and the band plan used for labels."""
 import json
+import math
+import re
 
 import regions
 
@@ -82,6 +84,26 @@ def default_banks(region_id=regions.DEFAULT_REGION, country=""):
 
 MODES = ("nfm", "am", "wfm", "usb", "lsb", "cw")   # demodulators a scanner list may ask for
 MAX_CHANNELS = 20000
+CH_MIN, CH_MAX = 1e5, 2e9          # what the radio can be tuned to at all
+BW_MIN, BW_MAX = 300.0, 250000.0   # channel filter widths, narrow CW to broadcast FM
+_CTRL = re.compile("[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]")
+
+
+def _text(v, n):
+    """A name as shown to people: no control or direction-override characters, single spaces, at most n characters."""
+    return " ".join(_CTRL.sub(" ", str(v if v is not None else "")).split())[:n]
+
+
+def _num(v, default, lo, hi):
+    """A finite number clamped to [lo, hi]; anything unreadable becomes the default."""
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return float(default)
+    if not math.isfinite(x):
+        return float(default)
+    return min(hi, max(lo, x))
+
 
 class BankStore:
     def __init__(self, path, region_id=regions.DEFAULT_REGION, country=""):
@@ -133,20 +155,51 @@ class BankStore:
                 return b
         return None
 
-    def put(self, bank):
+    def put(self, bank, lenient=False):
+        """Save one of the user's lists. A channel the radio can't tune is refused, unless the stored copy of this list
+        already had it (lists saved before these checks keep working); lenient drops such channels instead (restoring
+        an old settings file)."""
         if not isinstance(bank, dict) or not bank.get("id"):
             raise ValueError("bad list")
         existing = self.get(bank["id"])
         if existing and existing.get("builtin"):
             raise ValueError("built-in lists can't be changed; make a copy instead")
-        clean = {"id": str(bank["id"])[:40], "name": str(bank.get("name", bank["id"]))[:60], "builtin": False,
-                 "note": str(bank.get("note", ""))[:600], "thr": float(bank.get("thr", 8)),
-                 "hang": float(bank.get("hang", 2)), "channels": [], "ranges": []}
-        for c in bank.get("channels", []):
+        try:
+            return self._put(bank, existing, lenient)
+        except (TypeError, KeyError, OverflowError, AttributeError):
+            raise ValueError("this list has a channel or range that can't be read")
+
+    def _put(self, bank, existing=None, lenient=False):
+        clean = {"id": str(bank["id"])[:40], "name": _text(bank.get("name", bank["id"]), 60) or str(bank["id"])[:40],
+                 "builtin": False, "note": str(bank.get("note", ""))[:600], "thr": _num(bank.get("thr", 8), 8, 1, 60),
+                 "hang": _num(bank.get("hang", 2), 2, 0, 60), "channels": [], "ranges": []}
+        chans = bank.get("channels") or []
+        if not isinstance(chans, list) or len(chans) > MAX_CHANNELS:
+            raise ValueError("a list can hold at most %d channels" % MAX_CHANNELS)
+        had = set()
+        for c in (existing or {}).get("channels") or []:
+            try:
+                had.add(int(round(float(c["f"]))))
+            except (TypeError, KeyError, ValueError, OverflowError, AttributeError):
+                pass
+        seen = set()
+        for c in chans:
+            try:
+                f = float(c["f"])
+            except ValueError:
+                f = math.nan
+            if not (CH_MIN <= f <= CH_MAX) and not (math.isfinite(f) and int(round(f)) in had):   # also NaN and infinity
+                if lenient:
+                    continue
+                raise ValueError("channel frequencies must be between %g and %g MHz" % (CH_MIN / 1e6, CH_MAX / 1e6))
+            f = int(round(f))
+            if f in seen:                                    # the same frequency twice: keep the first
+                continue
+            seen.add(f)
             mode = c.get("mode", "nfm")
-            clean["channels"].append({"f": int(float(c["f"])), "label": str(c.get("label", ""))[:40],
+            clean["channels"].append({"f": f, "label": _text(c.get("label", ""), 40),
                                       "mode": mode if mode in MODES else "nfm",
-                                      "bw": float(c.get("bw", 12500))})
+                                      "bw": _num(c.get("bw", 12500), 12500, BW_MIN, BW_MAX)})
         total = len(clean["channels"])
         for r in bank.get("ranges", []):
             # a range must be finite, run upwards in real steps and stay a sensible size: a zero, negative or tiny step
@@ -159,8 +212,8 @@ class BankStore:
                 raise ValueError("a list can hold at most %d channels" % MAX_CHANNELS)
             mode = r.get("mode", "nfm")
             clean["ranges"].append({"start": start, "stop": stop, "step": step,
-                                    "mode": mode if mode in MODES else "nfm", "bw": float(r.get("bw", 12500)),
-                                    "label": str(r.get("label", ""))[:20]})
+                                    "mode": mode if mode in MODES else "nfm", "bw": _num(r.get("bw", 12500), 12500, BW_MIN, BW_MAX),
+                                    "label": _text(r.get("label", ""), 20)})
         for i, b in enumerate(self.banks):
             if b["id"] == clean["id"]:
                 self.banks[i] = clean

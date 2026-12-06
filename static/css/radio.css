@@ -55,6 +55,33 @@
 :root[data-style] .rdx-listen-i svg { width: 18px; height: 18px; }
 :root[data-style] .rdx-seek { width: 48px; min-width: 48px; height: 48px; padding: 0; justify-content: center; }
 
+/* ---------------------------------------------------------------- "Only hearing noise?": one tip, in the stage, under the station */
+:root[data-style] .rdx-noise:empty { display: none; }
+:root[data-style] .rdx-noise-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 24px; margin: 22px 0 0; padding: 14px 16px 14px 18px;
+  border: 1px solid color-mix(in srgb, var(--inst-ink) 20%, transparent); border-radius: min(var(--r), 12px);
+  background: color-mix(in srgb, var(--inst-ink) 6%, transparent); color: var(--inst-ink); }
+:root[data-style] .rdx-noise-k { grid-column: 1 / -1; display: inline-flex; align-items: center; gap: 8px; font-family: var(--f-code, ui-monospace, monospace); font-size: 11px; font-weight: 600;
+  line-height: 1.2; letter-spacing: .14em; text-transform: uppercase; color: color-mix(in srgb, var(--inst-ink) 66%, transparent); }
+:root[data-style] .rdx-noise-k::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--sig, var(--amber)); flex: none; }
+:root[data-style] .rdx-noise-t { margin: 0; max-width: 64ch; font-size: 14.5px; line-height: 1.5; color: color-mix(in srgb, var(--inst-ink) 84%, transparent); text-wrap: pretty; }
+:root[data-style] .rdx-noise-t b { font-weight: 600; color: var(--inst-ink); }
+:root[data-style] .rdx-noise-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 10px; }
+:root[data-style] .rdx-noise-acts .btn { white-space: nowrap; }
+:root[data-style] .rdx-noise .rdx-noise-never { min-height: 32px; padding: 0 4px; font-size: 13px; font-weight: 500; color: color-mix(in srgb, var(--inst-ink) 78%, transparent); }
+@media (hover: hover) and (pointer: fine) { :root[data-style] .rdx-noise .rdx-noise-never:hover { color: var(--inst-ink); } }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-style]:not([data-motion="off"]) .rdx-noise.on .rdx-noise-card { animation: rdx-noise-in .36s cubic-bezier(.22, 1, .36, 1) both; }
+}
+@keyframes rdx-noise-in { from { opacity: 0; translate: 0 6px; } to { opacity: 1; translate: 0 0; } }
+:root[data-style] .rdx-noise-back { margin: 12px 0 0; }
+@media (max-width: 760px) {
+  :root[data-style] .rdx-noise-card { grid-template-columns: minmax(0, 1fr); margin-top: 18px; padding: 12px 14px; }
+  :root[data-style] .rdx-noise-acts { justify-content: flex-start; }
+  :root[data-style] .rdx-noise-acts .btn { min-height: 44px; }
+  :root[data-style] .rdx-noise-acts .btn.primary { flex: 1 1 100%; justify-content: center; }
+  :root[data-style] .rdx-noise .rdx-noise-never { min-height: 44px; }
+}
+
 /* ---------------------------------------------------------------- tuner and band map */
 :root[data-style] .rdx-tuner { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 4px; margin: 22px -24px 0; }
 :root[data-style] .rdx-ribbon { display: block; width: 100%; height: 120px; touch-action: pan-y; cursor: grab; border-radius: 0; background: none; }

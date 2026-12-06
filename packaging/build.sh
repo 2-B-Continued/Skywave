@@ -9,7 +9,8 @@ mkdir -p "$out"
 cp -a "$here" "$work/skywave"
 cd "$work/skywave"
 find . -name __pycache__ -prune -exec rm -rf {} +
-rm -rf data docs out tools/screenshots.js .pytest_cache node_modules
+rm -rf data docs out tools/screenshots.js .pytest_cache node_modules .git .claude
+find . -name .DS_Store -delete
 cp "$here/packaging/README-app.md" README.md
 cd "$work" && rm -f "$out/skywave.zip" && zip -qr "$out/skywave.zip" skywave
 mkdir -p "$work/gh/skywave/tools"

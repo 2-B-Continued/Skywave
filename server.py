@@ -11,6 +11,7 @@ import hmac
 import ipaddress
 import gzip
 import json
+import math
 import airportmap as airportmap_mod
 import airports as airports_mod
 import planeinfo as planeinfo_mod
@@ -60,7 +61,8 @@ mimetypes.add_type("application/manifest+json", ".webmanifest")
 # commands a browser may send over the WebSocket (anything else is ignored)
 WS_COMMANDS = {"tune", "center", "mode", "squelch", "aprs", "rec_audio", "seek", "scan", "job", "sweep", "doppler",
                "clear_aircraft", "reset_cover", "clear_aprs", "ping", "reset", "captions", "airwatch", "tap", "audio_claim",
-               "morse", "dl_history", "sonde_forget", "gain_tune", "gain_down", "gain_forget", "lab_live", "chan_rec", "dtmf_clear"}
+               "morse", "dl_history", "sonde_forget", "gain_tune", "gain_down", "gain_forget", "lab_live", "chan_rec", "dtmf_clear",
+               "hline_stop", "hline_forget"}
 
 
 def apply_tz(tz):
@@ -103,6 +105,14 @@ def available_languages(static_dir):
     except (OSError, ValueError):
         pass
     return out[:1] + sorted(out[1:], key=lambda l: l["name"].casefold())
+
+
+def csv_text(v):
+    """A text cell for a CSV download. Channel names come from imported files and messages and sensor fields come off
+    the air, so text that a spreadsheet would run as a formula (=, +, -, @, tab or carriage return first) is written
+    with a leading apostrophe instead."""
+    s = str(v if v is not None else "")
+    return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
 
 
 class App:
@@ -157,7 +167,7 @@ class App:
             done.append("favourites")
         for b in blob.get("banks") or []:
             try:
-                self.banks.put(b)
+                self.banks.put(b, lenient=True)
             except ValueError:
                 pass
         if blob.get("banks"):
@@ -568,7 +578,7 @@ class Handler(BaseHTTPRequestHandler):
                 w = csv.writer(buf)
                 w.writerow(["icao", "callsign", "latitude", "longitude", "altitude_ft", "speed_kt", "heading", "distance_km", "bearing"])
                 for r in rows:
-                    w.writerow([r["icao"], r["callsign"], r.get("lat"), r.get("lon"), r.get("alt"), r.get("speed"), r.get("heading"),
+                    w.writerow([csv_text(r["icao"]), csv_text(r["callsign"]), r.get("lat"), r.get("lon"), r.get("alt"), r.get("speed"), r.get("heading"),
                                 r.get("dist_km"), r.get("bearing")])
                 return self._download(buf.getvalue().encode(), "text/csv", "aircraft-%s.csv" % stamp)
             pm = []
@@ -588,7 +598,7 @@ class Handler(BaseHTTPRequestHandler):
             w = csv.writer(buf)
             w.writerow(["time", "frequency_mhz", "label", "seconds"])
             for e in list(a.eng.scan_log):
-                w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e.get("t", now))), round(e.get("f", 0) / 1e6, 4), e.get("label", ""),
+                w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e.get("t", now))), round(e.get("f", 0) / 1e6, 4), csv_text(e.get("label", "")),
                             e.get("dur", "")])
             return self._download(buf.getvalue().encode(), "text/csv", "scanner-log-%s.csv" % stamp)
         if what == "sensors.csv":
@@ -598,7 +608,7 @@ class Handler(BaseHTTPRequestHandler):
             cols = sorted({k for r in rows for k in r})
             w.writerow(cols)
             for r in rows:
-                w.writerow([r.get(c, "") for c in cols])
+                w.writerow([csv_text(v) if isinstance(v, str) else v for v in (r.get(c, "") for c in cols)])
             return self._download(buf.getvalue().encode(), "text/csv", "sensors-%s.csv" % stamp)
         if what.startswith("balloon-") and what.endswith((".gpx", ".csv")):
             serial = what[8:-4]
@@ -620,8 +630,8 @@ class Handler(BaseHTTPRequestHandler):
             w.writerow(["time", "frequency_mhz", "registration", "flight", "label", "meaning", "direction", "text"])
             for m in a.eng.dl_history():
                 if m.get("kind") == "acars":
-                    w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(m["t"])), round(m["freq"] / 1e6, 3), m["reg"], m["flight"],
-                                m["label"], m["what"], m["dir"], m["text"]])
+                    w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(m["t"])), round(m["freq"] / 1e6, 3), csv_text(m["reg"]), csv_text(m["flight"]),
+                                csv_text(m["label"]), csv_text(m["what"]), csv_text(m["dir"]), csv_text(m["text"])])
             return self._download(buf.getvalue().encode(), "text/csv", "aircraft-messages-%s.csv" % stamp)
         if what == "backup.json":
             blob = {"config": {k: v for k, v in a.cfg.public().items() if k in config_mod.EDITABLE}, "favourites": a.favourites(),
@@ -789,6 +799,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"items": a.weather.list(), "status": a.weather.status()})
             if route == "rigctl":
                 return self._json(a.rig.public())
+            if route == "hline/sky":                     # where an antenna points in galactic terms, and where the Milky Way is now
+                import hline as hline_mod
+                lat, lon, now = float(a.cfg["lat"] or 0.0), float(a.cfg["lon"] or 0.0), time.time()
+                ref = e.hl_ref                           # the radio thread may replace it at any moment
+                out = {"located": not (lat == 0.0 and lon == 0.0), "plane": hline_mod.plane_now(lat, lon, now), "pointing": None,
+                       "ref": {"t": round(ref["t"]), "n": ref["n"]} if ref else None}
+                try:
+                    az, el = float(q.get("az", "")), float(q.get("el", ""))
+                    if math.isfinite(az) and math.isfinite(el) and -90.0 <= el <= 90.0:
+                        out["pointing"] = hline_mod.pointing(az % 360.0, el, lat, lon, now)
+                except ValueError:
+                    pass
+                return self._json(out)
             if route == "perf":
                 import resource
                 ru = resource.getrusage(resource.RUSAGE_SELF)
